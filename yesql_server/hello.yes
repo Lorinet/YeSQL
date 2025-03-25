@@ -1,0 +1,6 @@
+
+command say_hi {
+    message ("hi")
+    
+}
+

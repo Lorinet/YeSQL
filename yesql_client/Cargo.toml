@@ -1,0 +1,8 @@
+[package]
+name = "yesql_client"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1.0.97"
+ureq = "3.0.8"

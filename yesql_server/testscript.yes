@@ -1,0 +1,28 @@
+
+
+table Students {
+    integer StudentID
+    string name = "csiga"
+    boolean? present
+}
+
+integer student = 69
+
+$ message @student@
+
+command make_students {
+    command sub_make_students {
+        student = 77
+    }
+    student = 1
+    string this = "that"
+    $ message @student@
+    $ sub_make_students
+   
+}
+
+$ message @student@
+$ make_students
+
+
+$ message @student@

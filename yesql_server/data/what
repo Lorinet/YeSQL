@@ -1,0 +1,104 @@
+ Chain {
+    term: Chain {
+        term: ProcedureCall {
+            name: "create_database",
+            parameters: Value {
+                value: String(
+                    Some(
+                        "floraDB",
+                    ),
+                ),
+                line: 1,
+            },
+            line: 1,
+        },
+        next: ProcedureCall {
+            name: "use_database",
+            parameters: Value {
+                value: String(
+                    Some(
+                        "floraDB",
+                    ),
+                ),
+                line: 3,
+            },
+            line: 3,
+        },
+    },
+    next: Table {
+        name: "Auto",
+        body: Some(
+            Chain {
+                term: Chain {
+                    term: Chain {
+                        term: Chain {
+                            term: Chain {
+                                term: Variable {
+                                    variable: Variable {
+                                        name: "AutoID",
+                                        data: Integer(
+                                            None,
+                                        ),
+                                        nullable: false,
+                                    },
+                                    line: 6,
+                                },
+                                next: Variable {
+                                    variable: Variable {
+                                        name: "Marka",
+                                        data: String(
+                                            None,
+                                        ),
+                                        nullable: true,
+                                    },
+                                    line: 7,
+                                },
+                            },
+                            next: Variable {
+                                variable: Variable {
+                                    name: "Model",
+                                    data: String(
+                                        None,
+                                    ),
+                                    nullable: false,
+                                },
+                                line: 8,
+                            },
+                        },
+                        next: Variable {
+                            variable: Variable {
+                                name: "Draga",
+                                data: Boolean(
+                                    None,
+                                ),
+                                nullable: false,
+                            },
+                            line: 9,
+                        },
+                    },
+                    next: Variable {
+                        variable: Variable {
+                            name: "Ar",
+                            data: Float(
+                                None,
+                            ),
+                            nullable: false,
+                        },
+                        line: 10,
+                    },
+                },
+                next: Variable {
+                    variable: Variable {
+                        name: "GyartasiDatum",
+                        data: DateTime(
+                            None,
+                        ),
+                        nullable: false,
+                    },
+                    line: 11,
+                },
+            },
+        ),
+        line: 5,
+    },
+}

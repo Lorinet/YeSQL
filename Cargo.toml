@@ -1,0 +1,7 @@
+[workspace]
+members = [
+    "yesql_server",
+    "yesql_client"
+]
+resolver = "2"
+
