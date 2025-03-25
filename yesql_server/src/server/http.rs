@@ -124,7 +124,7 @@ impl HttpRequest {
             }
             if let Some(semicolon) = line.find(':') {
                 header.insert(
-                    line[..semicolon].to_string(),
+                    line[..semicolon].to_lowercase().to_string(),
                     line[semicolon + 2..line.len() - 2].to_string(),
                 );
             }
@@ -158,14 +158,14 @@ impl HttpRequest {
         let mut body = None;
 
         let post = if let (Some(content_length), Some(content_type)) = (
-            if let Some(content_length) = header.get("Content-Length") {
+            if let Some(content_length) = header.get("content-length") {
                 content_length
                     .parse::<usize>()
                     .map_or(None, |len| Some(len))
             } else {
                 None
             },
-            header.get("Content-Type"),
+            header.get("content-type"),
         ) {
             if content_length > 0 {
                 let mut buffer: Vec<u8> = vec![0; content_length];
