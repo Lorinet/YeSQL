@@ -1,4 +1,4 @@
-use std::fs;
+use std::{env, fs};
 use yesql_server::{script, server};
 
 extern crate yesql_server;
@@ -9,5 +9,10 @@ fn main() -> ! {
     println!("PROGRAM CODE TREE:\n{:#?}", script);
     let program = script::executor::ProgramContext::from_dismangled_script(None, script);
     script::executor::ProgramContext::evaluate(program, &[])?;*/
+    unsafe {
+        env::set_var("RUST_BACKTRACE", "1");
+        env::set_var("RUST_LOG", "info");
+    }
+    env_logger::init();
     server::run_server()
 }

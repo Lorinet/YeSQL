@@ -1,8 +1,10 @@
-use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
-use anyhow::anyhow;
+use crate::database;
 use crate::database::{data_store, Data};
 use crate::script::executor::ProgramContext;
+use anyhow::anyhow;
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
 
 pub fn message(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     for arg in args {
@@ -12,19 +14,109 @@ pub fn message(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Re
     Ok(Data::Integer(Some(0)))
 }
 
+pub fn declare(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    for signature in args {
+        if let Data::Signature(Some(variable)) = signature {
+            let mut context_lock = context.lock().expect("Mutex error");
+            if let None = context_lock.variables.get(variable.name.as_str()) {
+                context_lock
+                    .variables
+                    .insert(variable.name.clone(), variable.as_ref().clone());
+            } else {
+                return Err(anyhow!("variable {} already exists", variable.name));
+            }
+        } else {
+            return Err(anyhow!("let takes in variable signatures"));
+        }
+    }
+    if args.len() == 1 {
+        Ok(args[0].clone())
+    } else {
+        Ok(Data::Array {
+            prototype: Box::new(args[0].clone()),
+            value: Some(
+                args.iter()
+                    .map(|dat| Box::new(dat.clone()))
+                    .collect::<Vec<_>>(),
+            ),
+        })
+    }
+}
+
+pub fn default(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 2 {
+        return Err(anyhow!("default: expected 2 arguments"));
+    }
+    if let Data::Signature(Some(sig)) = &args[0] {
+        let mut sig = sig.as_ref().clone();
+        sig.data = args[1].clone();
+        Ok(Data::Signature(Some(Box::new(sig))))
+    } else {
+        Err(anyhow!("default: expected signature"))
+    }
+}
+
 pub fn create_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() != 1 {
         return Err(anyhow!("create_database takes exactly one argument"));
     }
     if let Data::String(Some(dbname)) = args.first().unwrap() {
         data_store::create_database(dbname)?;
-
     } else {
         return Err(anyhow!("use_database: no name specified"));
     }
     Ok(Data::Integer(Some(0)))
 }
 
+pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 2 {
+        return Err(anyhow!("create_table takes exactly 2 arguments"));
+    }
+    let context_lock = context.lock().expect("Mutex error");
+    let dbname = context_lock
+        .get_active_database()
+        .ok_or(anyhow!("no active database"))?
+        .to_string();
+    drop(context_lock);
+    let table_name = args[0].as_string().unwrap();
+    let signatures = match &args[1] {
+        Data::Array { prototype, value } => {
+            if let Data::Signature(Some(_)) = prototype.as_ref() {
+                value
+                    .as_ref()
+                    .map(|v| {
+                        v.iter()
+                            .map(|bx| bx.as_ref().clone())
+                            .collect::<Vec<Data>>()
+                    })
+                    .unwrap_or_default()
+            } else {
+                return Err(anyhow!("invalid column signature"));
+            }
+        }
+        Data::Signature(Some(sig)) => vec![args[1].clone()],
+        _ => return Err(anyhow!("invalid column signature")),
+    };
+    let mut columns = Vec::new();
+    for signature in signatures {
+        if let Data::Signature(Some(sig)) = signature {
+            columns.push(database::Column {
+                signature: sig.as_ref().clone(),
+                foreign_key: None,
+            });
+        } else {
+            return Err(anyhow!("invalid column signature"));
+        }
+    }
+    println!("cols: {:#?}", columns);
+    let table = database::Table {
+        name: table_name,
+        primary_key: None,
+        columns,
+    };
+    data_store::create_table(dbname.as_str(), table)?;
+    Ok(args[1].clone())
+}
 
 pub fn use_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() != 1 {
@@ -32,8 +124,10 @@ pub fn use_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
     }
     if let Data::String(Some(dbname)) = args.first().unwrap() {
         data_store::load_database(dbname)?;
-        context.lock().expect("Nutex error").set_active_database(Some(dbname.as_str()))
-        
+        context
+            .lock()
+            .expect("Nutex error")
+            .set_active_database(Some(dbname.as_str()))
     } else {
         return Err(anyhow!("use_database: no name specified"));
     }
@@ -46,8 +140,10 @@ pub fn delete_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> an
     }
     if let Data::String(Some(dbname)) = args.first().unwrap() {
         data_store::delete_database(dbname)?;
-        context.lock().expect("Nutex error").set_active_database(None)
-
+        context
+            .lock()
+            .expect("Nutex error")
+            .set_active_database(None)
     } else {
         return Err(anyhow!("use_database: no name specified"));
     }
@@ -58,12 +154,150 @@ pub fn delete_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
     if args.len() != 1 {
         return Err(anyhow!("delete_table takes exactly one argument"));
     }
-    if let (Some(dbname), Data::String(Some(tablename))) = (context.lock().unwrap().get_active_database(), args.first().unwrap()) {
+    if let (Some(dbname), Data::String(Some(tablename))) = (
+        context.lock().unwrap().get_active_database(),
+        args.first().unwrap(),
+    ) {
         data_store::delete_table(dbname, tablename)?;
-        context.lock().expect("Nutex error").set_active_database(None)
-
+        context
+            .lock()
+            .expect("Nutex error")
+            .set_active_database(None)
     } else {
         return Err(anyhow!("use_database: no name specified"));
     }
     Ok(Data::Integer(Some(0)))
+}
+
+pub fn get_tables(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 0 {
+        return Err(anyhow!("get_tables ain't taking no arguments"));
+    }
+    if let Some(dbname) = context.lock().unwrap().get_active_database() {
+        Ok(Data::Array {
+            prototype: Box::new(Data::String(None)),
+            value: Some(
+                data_store::get_tables(dbname)?
+                    .iter()
+                    .map(|tab| Box::new(Data::String(Some(tab.name.clone()))))
+                    .collect::<Vec<_>>(),
+            ),
+        })
+    } else {
+        Err(anyhow!("get_tables: no active database"))
+    }
+}
+
+pub fn inspect_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 1 {
+        return Err(anyhow!("inspect_table requires exactly 1 argument"));
+    }
+    if let (Some(dbname), Data::String(Some(tablename))) = (
+        context.lock().unwrap().get_active_database(),
+        args.first().unwrap(),
+    ) {
+        let tables = data_store::get_tables(dbname)?;
+        let table = tables
+            .iter()
+            .find(|tab| tab.name.as_str() == tablename)
+            .ok_or(anyhow!("inspect_table: table {} does not exist", tablename))?;
+        Ok(Data::Array {
+            prototype: Box::new(Data::String(None)),
+            value: Some(
+                table
+                    .columns
+                    .iter()
+                    .map(|tab| Box::new(Data::Signature(Some(Box::new(tab.signature.clone())))))
+                    .collect::<Vec<_>>(),
+            ),
+        })
+    } else {
+        Err(anyhow!("inspect_table: no active database"))
+    }
+}
+
+pub fn get_databases(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 0 {
+        return Err(anyhow!("get_databases ain't taking no arguments"));
+    }
+    Ok(Data::Array {
+        prototype: Box::new(Data::String(None)),
+        value: Some(
+            data_store::get_databases()?
+                .iter()
+                .map(|tab| Box::new(Data::String(Some(tab.clone()))))
+                .collect::<Vec<_>>(),
+        ),
+    })
+}
+
+pub fn insert(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 2 {
+        return Err(anyhow!("insert: takes exactly 2 arguments"));
+    }
+    let values = match &args[1] {
+        Data::Array { prototype, value } => value
+            .as_ref()
+            .map(|v| {
+                v.iter()
+                    .map(|bx| {
+                        if let Data::Array {
+                            prototype,
+                            value: Some(row),
+                        } = bx.as_ref()
+                        {
+                            row.iter()
+                                .map(|item| item.as_ref().clone())
+                                .collect::<Vec<Data>>()
+                        } else {
+                            vec![bx.as_ref().clone()]
+                        }
+                    })
+                    .collect::<Vec<Vec<Data>>>()
+            })
+            .unwrap_or_default(),
+        _ => vec![vec![args[1].clone()]],
+    };
+    if let (Some(dbname), Data::String(Some(tablename))) = (
+        context.lock().unwrap().get_active_database(),
+        args.first().unwrap(),
+    ) {
+        let mut db_lock = data_store::LOADED_DATABASES.lock().expect("Mutex error");
+        if !db_lock.contains_key(dbname) {
+            return Err(anyhow!("insert: database {} does not exist", dbname));
+        }
+        let db = db_lock.get_mut(dbname).unwrap();
+        db.insert(tablename.as_ref(), values)?;
+        Ok(args[1].clone())
+    } else {
+        Err(anyhow!("insert: no active database"))
+    }
+}
+
+pub fn select(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 1 {
+        return Err(anyhow!("read: takes exactly 1 argument"));
+    }
+    if let (Some(dbname), Data::String(Some(tablename))) = (
+        context.lock().unwrap().get_active_database(),
+        args.first().unwrap(),
+    ) {
+        let mut db_lock = data_store::LOADED_DATABASES.lock().expect("Mutex error");
+        if !db_lock.contains_key(dbname) {
+            return Err(anyhow!("read: database {} does not exist", dbname));
+        }
+        let db = db_lock.get_mut(dbname).unwrap();
+        let result = db.select(tablename.as_str())?;
+        Ok(Data::Array {
+            prototype: Box::new(Data::Integer(None)),
+            value: Some(result.iter().map(|row| {
+                Box::new(Data::Array {
+                    prototype: Box::new(row[0].clone()),
+                    value: Some(row.iter().map(|dat| Box::new(dat.clone())).collect()),
+                })
+            }).collect()),
+        })
+    } else {
+        Err(anyhow!("read: no active database"))
+    }
 }

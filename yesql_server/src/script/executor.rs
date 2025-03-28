@@ -5,25 +5,46 @@ use crate::script::dismangler::{dismangle_script, Operator, Term};
 use anyhow::anyhow;
 use fancy_regex::{Captures, Regex};
 use lazy_static::lazy_static;
-use mongodb::bson;
-use mongodb::bson::Bson::DateTime;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
-use std::fs::{File, OpenOptions};
-use std::io::{stdin, stdout, BufReader, BufWriter, Read, Write};
 use std::sync::{Arc, Mutex};
-use std::{env, fs};
 
-/// Internal commands supported by shell
 lazy_static! {
+    /// Internal commands supported by shell
     static ref INTERNAL_COMMANDS: BTreeMap<String, ProgramContext> = {
         let mut table = BTreeMap::default();
-        table.insert(String::from("message"), ProgramContext::from_function(None, "message", commands::message));
-        table.insert(String::from("create_database"), ProgramContext::from_function(None, "create_database", commands::create_database));
-        table.insert(String::from("use_database"), ProgramContext::from_function(None, "use_database", commands::use_database));
-        table.insert(String::from("delete_database"), ProgramContext::from_function(None, "delete_database", commands::delete_database));
-        table.insert(String::from("delete_table"), ProgramContext::from_function(None, "delete_table", commands::delete_table));
+        table.insert(String::from("let"), ProgramContext::from_function(None, "let", commands::declare));
+        table.insert(String::from("default"), ProgramContext::from_function(None, "default", commands::default));
+        table.insert(String::from("get_databases"), ProgramContext::from_function(None, "get_databases", commands::get_databases));
+        table.insert(String::from("get_tables"), ProgramContext::from_function(None, "get_tables", commands::get_tables));
+        table.insert(String::from("inspect_table"), ProgramContext::from_function(None, "inspect_table", commands::inspect_table));
+        table.insert(
+            String::from("message"),
+            ProgramContext::from_function(None, "message", commands::message),
+        );
+        table.insert(
+            String::from("create_database"),
+            ProgramContext::from_function(None, "create_database", commands::create_database),
+        );
+        table.insert(
+            String::from("use_database"),
+            ProgramContext::from_function(None, "use_database", commands::use_database),
+        );
+        table.insert(
+            String::from("delete_database"),
+            ProgramContext::from_function(None, "delete_database", commands::delete_database),
+        );
+        table.insert(
+            String::from("create_table"),
+            ProgramContext::from_function(None, "create_table", commands::create_table),
+        );
+        table.insert(
+            String::from("delete_table"),
+            ProgramContext::from_function(None, "delete_table", commands::delete_table),
+        );
+        table.insert(String::from("inspect_table"), ProgramContext::from_function(None, "inspect_table", commands::inspect_table));
+        table.insert(String::from("insert"), ProgramContext::from_function(None, "insert", commands::insert));
+        table.insert(String::from("select"), ProgramContext::from_function(None, "select", commands::select));
         table
     };
 }
@@ -85,7 +106,7 @@ pub struct ProgramContext {
     parent_context: Option<Arc<Mutex<ProgramContext>>>,
     command: ProgramType,
     subcommands: BTreeMap<String, Arc<Mutex<ProgramContext>>>,
-    variables: BTreeMap<String, Variable>,
+    pub(crate) variables: BTreeMap<String, Variable>,
     active_database: Option<String>,
 }
 
@@ -218,7 +239,14 @@ impl ProgramContext {
                 Self::evaluate_term(context.clone(), term.as_ref(), args)?;
                 Self::evaluate_term(context.clone(), next.as_ref(), args)
             }
-            Term::Identifier { name, line } => Self::get_var(context.clone(), name.as_str(), *line),
+            Term::Identifier { name, line } => {
+                let var = Self::get_var(context.clone(), name.as_str(), *line);
+                if var.is_ok() {
+                    var
+                } else {
+                    Self::run_command(context.clone(), name.as_str(), &[], *line)
+                }
+            }
             Term::SingleOperatorExpression {
                 operator,
                 term,
@@ -274,21 +302,123 @@ impl ProgramContext {
                 left,
                 right,
                 line,
-            } => {
-                if let (Operator::Set, Term::Identifier { name, line }) =
-                    (operator, left.as_ref().unwrap().as_ref())
-                {
+            } => match operator {
+                Operator::Set => {
+                    let names = match left.as_ref().unwrap().as_ref() {
+                        Term::Identifier { name, .. } => vec![name.to_string()],
+                        _ => {
+                            match Self::evaluate_term(
+                                context.clone(),
+                                left.as_ref().unwrap(),
+                                args,
+                            )? {
+                                Data::Signature(Some(variable)) => vec![variable.name.clone()],
+                                Data::Array { prototype, value } => {
+                                    if let Data::Signature(_) = prototype.as_ref() {
+                                        value
+                                            .map(|vec| {
+                                                vec.iter()
+                                                    .map(|bx| {
+                                                        bx.as_signature().unwrap().name.clone()
+                                                    })
+                                                    .collect::<Vec<_>>()
+                                            })
+                                            .unwrap_or_default()
+                                    } else {
+                                        return Err(anyhow!(RuntimeError {
+                                            kind: RuntimeErrorKind::InvalidVariable,
+                                            line: *line,
+                                        }));
+                                    }
+                                }
+                                _ => {
+                                    return Err(anyhow!(RuntimeError {
+                                        kind: RuntimeErrorKind::InvalidVariable,
+                                        line: *line,
+                                    }))
+                                }
+                            }
+                        }
+                    };
                     let val = Self::evaluate_term(context.clone(), right.as_ref(), args)?;
-                    Self::set_var(context.clone(), name.as_str(), val, *line)
-                } else {
-                    Self::operate(
-                        operator.clone(),
-                        Self::evaluate_term(context.clone(), left.as_ref().unwrap(), args)?,
-                        Self::evaluate_term(context.clone(), right.as_ref(), args)?,
-                        *line,
-                    )
+                    let val = match &val {
+                        Data::Array { prototype, value } => value
+                            .as_ref()
+                            .unwrap_or(&vec![])
+                            .iter()
+                            .map(|bx| bx.as_ref().clone())
+                            .collect::<Vec<_>>(),
+                        other => vec![other.clone()],
+                    };
+                    if (val.len() != names.len()) {
+                        return Err(anyhow!("Tuple length does not match"));
+                    }
+                    for (name, value) in names.iter().zip(val.iter()) {
+                        Self::set_var(context.clone(), name.as_str(), value.clone(), *line)?;
+                    }
+                    if val.len() == 1 {
+                        Ok(val[0].clone())
+                    } else {
+                        Ok(Data::Array {
+                            prototype: Box::new(val[0].clone()),
+                            value: Some(val.into_iter().map(|dat| Box::new(dat)).collect()),
+                        })
+                    }
                 }
-            }
+                Operator::Stream => {
+                    let left = Self::evaluate_term(context.clone(), left.as_ref().unwrap(), args)?;
+                    let proc_call = match right.as_ref() {
+                        Term::ProcedureCall {
+                            name,
+                            parameters,
+                            line,
+                        } => {
+                            let mut newargs = match Self::evaluate_term(
+                                context.clone(),
+                                parameters.as_ref(),
+                                args,
+                            )? {
+                                Data::Array {
+                                    prototype,
+                                    value: Some(value),
+                                } => value,
+                                other => vec![Box::new(other.clone())],
+                            };
+                            newargs.insert(0, Box::new(left));
+                            Term::ProcedureCall {
+                                name: name.clone(),
+                                parameters: Box::new(Term::Value {
+                                    value: Data::Array {
+                                        prototype: newargs[0].clone(),
+                                        value: Some(newargs),
+                                    },
+                                    line: *line,
+                                }),
+                                line: *line,
+                            }
+                        }
+                        Term::Identifier { name, line } => Term::ProcedureCall {
+                            name: name.clone(),
+                            parameters: Box::new(Term::Value {
+                                value: Data::Array {
+                                    prototype: Box::new(left.clone()),
+                                    value: Some(vec![Box::new(left.clone())]),
+                                },
+                                line: *line,
+                            }),
+                            line: *line,
+                        },
+                        _ => return Err(anyhow!("Invalid term")),
+                    };
+                    Self::evaluate_term(context.clone(), &proc_call, args)
+                }
+                _ => Self::operate(
+                    operator.clone(),
+                    Self::evaluate_term(context.clone(), left.as_ref().unwrap(), args)?,
+                    Self::evaluate_term(context.clone(), right.as_ref(), args)?,
+                    *line,
+                ),
+            },
             Term::ProcedureCall {
                 name,
                 parameters,
@@ -345,23 +475,6 @@ impl ProgramContext {
                 }
                 Ok(Data::Integer(Some(1)))
             }
-            /*Term::CommandLine {
-                command,
-                captured,
-                line,
-            } => {
-                let program = Arc::new(Mutex::new(ProgramContext::from_command_line(
-                    context.clone(),
-                    substitute_command_vars(context.clone(), command.as_str(), Some(args), *line).as_str(),
-                    *captured,
-                    *line,
-                    Some(args),
-                )));
-                match Self::evaluate(program, args) {
-                    Ok(code) => Ok(code),
-                    Err(_) => Ok(Data::Integer(Some(1))),
-                }
-            }*/
             Term::Command { name, body, line } => {
                 let program = ProgramContext::from_dismangled_script(
                     Some(context.clone()),
@@ -374,32 +487,6 @@ impl ProgramContext {
                     .insert(name.clone(), program);
                 Ok(Data::Integer(Some(1)))
             }
-            Term::Table { name, body, line } => {
-                if let Some(dbname) = context.lock().unwrap().active_database.as_ref() {
-                    let program = ProgramContext::from_dismangled_script(
-                        Some(context.clone()),
-                        body.as_ref().unwrap().clone().as_ref().clone(),
-                    );
-                    Self::evaluate(program.clone(), &[])?;
-                    let columns = program.lock().unwrap().variables.values().cloned().map(|var| database::Column {
-                        id: data_store::create_id(),
-                        name: var.name,
-                        data_type: var.data,
-                        nullable: var.nullable,
-                        foreign_key: None,
-                    }).collect::<Vec<_>>();
-                    let table = database::Table {
-                        id: data_store::create_id(),
-                        name: name.clone(),
-                        primary_key: None,
-                        columns
-                    };
-                    data_store::create_table(dbname, table)?;
-                    Ok(Data::Integer(Some(1)))
-                } else {
-                    Err(anyhow!("No database selected"))
-                }
-            }
             Term::Value { value, line } => match value {
                 Data::String(Some(string)) => Ok(Data::String(Some(format_string(
                     context.clone(),
@@ -408,20 +495,6 @@ impl ProgramContext {
                 )))),
                 _ => Ok(value.clone()),
             },
-            Term::Variable { variable, line } => {
-                let mut context_lock = context.lock().unwrap();
-                if let None = context_lock.variables.get(variable.name.as_str()) {
-                    context_lock
-                        .variables
-                        .insert(variable.name.clone(), variable.clone());
-                    Ok(Data::Integer(Some(1)))
-                } else {
-                    Err(anyhow!(RuntimeError {
-                        kind: RuntimeErrorKind::VariableAlreadyDeclared,
-                        line: *line,
-                    }))
-                }
-            }
             _ => Ok(Data::Integer(Some(0))),
         }
     }
@@ -433,161 +506,202 @@ impl ProgramContext {
         }))
     }
 
+    fn flatten(what: &Data) -> Vec<Data> {
+        match what {
+            Data::Array { prototype, value } => value
+                .as_ref()
+                .map(|vec| vec.iter().map(|bx| bx.as_ref().clone()).collect::<Vec<_>>())
+                .unwrap_or(vec![]),
+            value => vec![value.clone()],
+        }
+    }
+
     /// Applies an operator over two Datas
     fn operate(operator: Operator, left: Data, right: Data, line: usize) -> anyhow::Result<Data> {
-        if let Operator::Yield = operator {
-            match left {
-                Data::Array { prototype, value } => {
-                    if let Some(mut vec) = value.clone() {
-                        vec.push(Box::new(right));
-                        Ok(Data::Array {
-                            prototype,
-                            value: Some(vec),
-                        })
-                    } else {
-                        Ok(Data::Array {
-                            prototype,
-                            value: Some(vec![Box::new(right)]),
-                        })
+        match operator {
+            Operator::Yield => {
+                let add_to_left = if let Data::Array { prototype, .. } = &left {
+                    println!("{:?} == {:?}", prototype.as_ref(), &right);
+                    prototype.as_ref() == &right
+                } else {
+                    false
+                };
+                let add_to_right = if let Data::Array { prototype, .. } = &right {
+                    println!("{:?} == {:?}", prototype.as_ref(), &left);
+                    prototype.as_ref() == &left
+                } else {
+                    false
+                };
+
+                let res_vec = match (add_to_left, add_to_right) {
+                    (true, false) => {
+                        if let Data::Array { value, .. } = left {
+                            let mut vec = value.unwrap_or_default();
+                            vec.push(Box::new(right));
+                            vec
+                        } else {
+                            panic!()
+                        }
                     }
+                    (false, true) => {
+                        if let Data::Array { value, .. } = right {
+                            let mut vec = value.unwrap_or_default();
+                            vec.insert(0, Box::new(left));
+                            vec
+                        } else {
+                            panic!()
+                        }
+                    }
+                    (false, false) => {
+                        vec![Box::new(left), Box::new(right)]
+                    }
+                    (true, true) => {
+                        return Err(anyhow!(
+                            "Array yield operator tried concatenating two arrays"
+                        ))
+                    }
+                };
+                Ok(Data::Array {
+                    prototype: Box::new(res_vec[0].as_ref().clone()),
+                    value: Some(res_vec),
+                })
+                // TODO: Handle arrays of arrays
+            }
+            _ => {
+                if let Some(right) = Data::try_cast(&left, &right) {
+                    match left {
+                        Data::String(Some(left)) => match operator {
+                            Operator::Add => Ok(Data::String(Some(
+                                left + &*Self::option_to_result(right.as_string(), line)?,
+                            ))),
+                            _ => Err(anyhow!(RuntimeError {
+                                kind: RuntimeErrorKind::InvalidOperator,
+                                line,
+                            })),
+                        },
+                        Data::Integer(Some(left)) => match operator {
+                            Operator::Equals => Ok(Data::Boolean(Some(
+                                left == Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::NotEquals => Ok(Data::Boolean(Some(
+                                left != Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::Less => Ok(Data::Boolean(Some(
+                                left < Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::LessEqual => Ok(Data::Boolean(Some(
+                                left <= Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::Greater => Ok(Data::Boolean(Some(
+                                left > Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::GreaterEqual => Ok(Data::Boolean(Some(
+                                left >= Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::Add => Ok(Data::Integer(Some(
+                                left + Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::Subtract => Ok(Data::Integer(Some(
+                                left - Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::Multiply => Ok(Data::Integer(Some(
+                                left * Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::Divide => Ok(Data::Integer(Some(
+                                left / Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::Remainder => Ok(Data::Integer(Some(
+                                left % Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::BitwiseAnd => Ok(Data::Integer(Some(
+                                left & Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::BitwiseOr => Ok(Data::Integer(Some(
+                                left | Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::ShiftLeft => Ok(Data::Integer(Some(
+                                left << Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::ShiftRight => Ok(Data::Integer(Some(
+                                left >> Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            Operator::BitwiseXor => Ok(Data::Integer(Some(
+                                left ^ Self::option_to_result(right.as_i64(), line)?,
+                            ))),
+                            _ => Err(anyhow!(RuntimeError {
+                                kind: RuntimeErrorKind::InvalidOperator,
+                                line,
+                            })),
+                        },
+                        Data::Float(Some(left)) => match operator {
+                            Operator::Equals => Ok(Data::Boolean(Some(
+                                left == Self::option_to_result(right.as_f64(), line)?,
+                            ))),
+                            Operator::NotEquals => Ok(Data::Boolean(Some(
+                                left != Self::option_to_result(right.as_f64(), line)?,
+                            ))),
+                            Operator::Less => Ok(Data::Boolean(Some(
+                                left < Self::option_to_result(right.as_f64(), line)?,
+                            ))),
+                            Operator::LessEqual => Ok(Data::Boolean(Some(
+                                left <= Self::option_to_result(right.as_f64(), line)?,
+                            ))),
+                            Operator::Greater => Ok(Data::Boolean(Some(
+                                left > Self::option_to_result(right.as_f64(), line)?,
+                            ))),
+                            Operator::GreaterEqual => Ok(Data::Boolean(Some(
+                                left >= Self::option_to_result(right.as_f64(), line)?,
+                            ))),
+                            Operator::Add => Ok(Data::Float(Some(
+                                left + Self::option_to_result(right.as_f64(), line)?,
+                            ))),
+                            Operator::Subtract => Ok(Data::Float(Some(
+                                left - Self::option_to_result(right.as_f64(), line)?,
+                            ))),
+                            Operator::Multiply => Ok(Data::Float(Some(
+                                left * Self::option_to_result(right.as_f64(), line)?,
+                            ))),
+                            Operator::Divide => Ok(Data::Float(Some(
+                                left / Self::option_to_result(right.as_f64(), line)?,
+                            ))),
+                            Operator::Remainder => Ok(Data::Float(Some(
+                                left % Self::option_to_result(right.as_f64(), line)?,
+                            ))),
+                            _ => Err(anyhow!(RuntimeError {
+                                kind: RuntimeErrorKind::InvalidOperator,
+                                line,
+                            })),
+                        },
+                        Data::Boolean(Some(left)) => match operator {
+                            Operator::Equals => Ok(Data::Boolean(Some(
+                                left == Self::option_to_result(right.as_bool(), line)?,
+                            ))),
+                            Operator::NotEquals => Ok(Data::Boolean(Some(
+                                left != Self::option_to_result(right.as_bool(), line)?,
+                            ))),
+                            Operator::And => Ok(Data::Boolean(Some(
+                                left && Self::option_to_result(right.as_bool(), line)?,
+                            ))),
+                            Operator::Or => Ok(Data::Boolean(Some(
+                                left || Self::option_to_result(right.as_bool(), line)?,
+                            ))),
+                            _ => Err(anyhow!(RuntimeError {
+                                kind: RuntimeErrorKind::InvalidOperator,
+                                line,
+                            })),
+                        },
+                        _ => Err(anyhow!(RuntimeError {
+                            kind: RuntimeErrorKind::InvalidType,
+                            line,
+                        })),
+                    }
+                } else {
+                    Err(anyhow!(RuntimeError {
+                        kind: RuntimeErrorKind::InvalidData,
+                        line,
+                    }))
                 }
-                left => Ok(Data::Array {
-                    prototype: Box::new(right.clone()),
-                    value: Some(vec![Box::new(left), Box::new(right)]),
-                }),
             }
-        } else if let Some(right) = Data::try_cast(&left, &right) {
-            match left {
-                Data::String(Some(left)) => match operator {
-                    Operator::Add => Ok(Data::String(Some(
-                        left + &*Self::option_to_result(right.as_string(), line)?,
-                    ))),
-                    _ => Err(anyhow!(RuntimeError {
-                        kind: RuntimeErrorKind::InvalidOperator,
-                        line,
-                    })),
-                },
-                Data::Integer(Some(left)) => match operator {
-                    Operator::Equals => Ok(Data::Boolean(Some(
-                        left == Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::NotEquals => Ok(Data::Boolean(Some(
-                        left != Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::Less => Ok(Data::Boolean(Some(
-                        left < Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::LessEqual => Ok(Data::Boolean(Some(
-                        left <= Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::Greater => Ok(Data::Boolean(Some(
-                        left > Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::GreaterEqual => Ok(Data::Boolean(Some(
-                        left >= Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::Add => Ok(Data::Integer(Some(
-                        left + Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::Subtract => Ok(Data::Integer(Some(
-                        left - Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::Multiply => Ok(Data::Integer(Some(
-                        left * Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::Divide => Ok(Data::Integer(Some(
-                        left / Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::Remainder => Ok(Data::Integer(Some(
-                        left % Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::BitwiseAnd => Ok(Data::Integer(Some(
-                        left & Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::BitwiseOr => Ok(Data::Integer(Some(
-                        left | Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::ShiftLeft => Ok(Data::Integer(Some(
-                        left << Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::ShiftRight => Ok(Data::Integer(Some(
-                        left >> Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    Operator::BitwiseXor => Ok(Data::Integer(Some(
-                        left ^ Self::option_to_result(right.as_i64(), line)?,
-                    ))),
-                    _ => Err(anyhow!(RuntimeError {
-                        kind: RuntimeErrorKind::InvalidOperator,
-                        line,
-                    })),
-                },
-                Data::Float(Some(left)) => match operator {
-                    Operator::Equals => Ok(Data::Boolean(Some(
-                        left == Self::option_to_result(right.as_f64(), line)?,
-                    ))),
-                    Operator::NotEquals => Ok(Data::Boolean(Some(
-                        left != Self::option_to_result(right.as_f64(), line)?,
-                    ))),
-                    Operator::Less => Ok(Data::Boolean(Some(
-                        left < Self::option_to_result(right.as_f64(), line)?,
-                    ))),
-                    Operator::LessEqual => Ok(Data::Boolean(Some(
-                        left <= Self::option_to_result(right.as_f64(), line)?,
-                    ))),
-                    Operator::Greater => Ok(Data::Boolean(Some(
-                        left > Self::option_to_result(right.as_f64(), line)?,
-                    ))),
-                    Operator::GreaterEqual => Ok(Data::Boolean(Some(
-                        left >= Self::option_to_result(right.as_f64(), line)?,
-                    ))),
-                    Operator::Add => Ok(Data::Float(Some(
-                        left + Self::option_to_result(right.as_f64(), line)?,
-                    ))),
-                    Operator::Subtract => Ok(Data::Float(Some(
-                        left - Self::option_to_result(right.as_f64(), line)?,
-                    ))),
-                    Operator::Multiply => Ok(Data::Float(Some(
-                        left * Self::option_to_result(right.as_f64(), line)?,
-                    ))),
-                    Operator::Divide => Ok(Data::Float(Some(
-                        left / Self::option_to_result(right.as_f64(), line)?,
-                    ))),
-                    Operator::Remainder => Ok(Data::Float(Some(
-                        left % Self::option_to_result(right.as_f64(), line)?,
-                    ))),
-                    _ => Err(anyhow!(RuntimeError {
-                        kind: RuntimeErrorKind::InvalidOperator,
-                        line,
-                    })),
-                },
-                Data::Boolean(Some(left)) => match operator {
-                    Operator::Equals => Ok(Data::Boolean(Some(
-                        left == Self::option_to_result(right.as_bool(), line)?,
-                    ))),
-                    Operator::NotEquals => Ok(Data::Boolean(Some(
-                        left != Self::option_to_result(right.as_bool(), line)?,
-                    ))),
-                    Operator::And => Ok(Data::Boolean(Some(
-                        left && Self::option_to_result(right.as_bool(), line)?,
-                    ))),
-                    Operator::Or => Ok(Data::Boolean(Some(
-                        left || Self::option_to_result(right.as_bool(), line)?,
-                    ))),
-                    _ => Err(anyhow!(RuntimeError {
-                        kind: RuntimeErrorKind::InvalidOperator,
-                        line,
-                    })),
-                },
-                _ => Err(anyhow!(RuntimeError {
-                    kind: RuntimeErrorKind::InvalidType,
-                    line,
-                })),
-            }
-        } else {
-            Err(anyhow!(RuntimeError {
-                kind: RuntimeErrorKind::InvalidData,
-                line,
-            }))
         }
     }
 
@@ -601,7 +715,9 @@ impl ProgramContext {
             if let ProgramType::Internal { name, procedure } = &command.command {
                 (procedure)(context.clone(), parameters)
             } else {
-                Err(anyhow!("The internal command is not an internal command, and pigs are flying."))
+                Err(anyhow!(
+                    "The internal command is not an internal command, and pigs are flying."
+                ))
             }
         } else if let Ok(command) = ProgramContext::get_subcommand(context.clone(), command, line) {
             let program = command.clone();
@@ -610,11 +726,11 @@ impl ProgramContext {
             Err(anyhow!("Invalid procedure"))
         }
     }
-    
+
     pub fn set_active_database(&mut self, dbname: Option<&str>) {
         self.active_database = dbname.map(|dbname| dbname.to_string());
     }
-    
+
     pub fn get_active_database(&self) -> Option<&str> {
         self.active_database.as_deref()
     }

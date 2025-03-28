@@ -1,4 +1,4 @@
-use crate::database::{Data, Table, Variable};
+use crate::database::{Data, Variable};
 use anyhow::anyhow;
 use fancy_regex::Regex;
 use lazy_static::lazy_static;
@@ -59,6 +59,7 @@ pub enum Operator {
     Not,
     BitwiseNot,
     Yield,
+    Stream,
 }
 
 impl TryFrom<&str> for Operator {
@@ -89,6 +90,7 @@ impl TryFrom<&str> for Operator {
             "!" => Ok(Self::Not),
             "~" => Ok(Self::BitwiseNot),
             "," => Ok(Self::Yield),
+            ">>=" => Ok(Self::Stream),
             _ => Err(SyntaxErrorKind::InvalidTerm),
         }
     }
@@ -97,7 +99,8 @@ impl TryFrom<&str> for Operator {
 impl Operator {
     pub fn precedence(&self) -> u8 {
         match &self {
-            Operator::Set => 12,
+            Operator::Set => 11,
+            Operator::Stream => 12,
             Operator::Equals => 5,
             Operator::NotEquals => 5,
             Operator::And => 9,
@@ -118,7 +121,7 @@ impl Operator {
             Operator::ShiftRight => 3,
             Operator::Not => 0,
             Operator::BitwiseNot => 0,
-            Operator::Yield => 11,
+            Operator::Yield => 13,
         }
     }
 
@@ -140,7 +143,6 @@ pub enum Keyword {
     While,
     Every,
     Command,
-    Table,
 }
 
 impl TryFrom<&str> for Keyword {
@@ -155,7 +157,6 @@ impl TryFrom<&str> for Keyword {
             "while" => Ok(Self::While),
             "every" => Ok(Self::Every),
             "command" => Ok(Self::Command),
-            "table" => Ok(Self::Table),
             _ => Err(SyntaxErrorKind::InvalidTerm),
         }
     }
@@ -243,15 +244,6 @@ pub enum Term {
     },
     /// A `command` term containing the name of a defined subcommand and the term it evaluates to
     Command {
-        name: String,
-        body: Option<Box<Term>>,
-        line: usize,
-    },
-    Variable {
-        variable: Variable,
-        line: usize,
-    },
-    Table {
         name: String,
         body: Option<Box<Term>>,
         line: usize,
@@ -365,12 +357,6 @@ impl Term {
                 body: body.clone().map(|bod| Box::new(func(bod.as_ref()))),
                 line: *line,
             },
-            Term::Variable { .. } => self.clone(),
-            Term::Table { name, body, line } => Term::Table {
-                name: name.clone(),
-                body: body.clone().map(|bod| Box::new(func(bod.as_ref()))),
-                line: *line,
-            },
             Term::Bracket { term, line } => Term::Bracket {
                 term: Box::new(func(term.as_ref())),
                 line: *line,
@@ -444,7 +430,7 @@ pub fn dismangle_script(code: &str) -> anyhow::Result<Term> {
     let optimized_tree = substitute_redundant_logic(&program_logic_tree);
     println!("BEFORE: {:#?}", optimized_tree);
     let correct_tree = reshuffle_operators(&optimized_tree);
-    println!("AFORE: {:#?}", correct_tree);
+    println!("CODE: {:#?}", correct_tree);
     Ok(correct_tree)
 }
 
@@ -643,7 +629,7 @@ fn identify_items(group: &Group, line: usize) -> anyhow::Result<Term> {
         static ref STRING: Regex = Regex::new("\"((?:\\\\\\\"|[^\"])*)\"").unwrap();
         static ref VARIABLE: Regex = Regex::new("(?:\\s*([\\w\\d_]+)\\s*)").unwrap();
         static ref OPERATOR: Regex = Regex::new(
-            "(?:\\s*(==|=|&&|\\|\\||<<|>>|!=|<=|<|>=|>|\\+|\\-|\\*|\\/|%|&|\\||\\^|!|~|,)?\\s*)"
+            "(?:\\s*(>>=|==|=|&&|\\|\\||<<|>>|!=|<=|<|>=|>|\\+|\\-|\\*|\\/|%|&|\\||\\^|!|~|,)?\\s*)"
         )
         .unwrap();
         static ref KEYWORD: Regex =
@@ -841,42 +827,6 @@ fn substitute_terms(term: &Term) -> anyhow::Result<Term> {
                         line: *line,
                     })
                 }
-                Keyword::Table => {
-                    output = Ok(Term::Table {
-                        name: match substitute_terms(next)? {
-                            Term::Identifier { name, line } => name,
-                            _ => {
-                                return Err(anyhow!(SyntaxError {
-                                    kind: SyntaxErrorKind::InvalidTerm,
-                                    line: *line,
-                                }))
-                            }
-                        },
-                        body: None,
-                        line: *line,
-                    })
-                    /*
-                    if let Term::Chain { term, next } = substitute_terms(next)? {
-                        if let Term::Identifier { name, line } = term.as_ref() {
-                            Ok(Term::Table {
-                                name: name.clone(),
-                                body: next,
-                                line: *line,
-                            })
-                        } else {
-                            return Err(anyhow!(SyntaxError {
-                                kind: SyntaxErrorKind::InvalidTerm,
-                                line: *line,
-                            }));
-                        }
-                    } else {
-                        return Err(anyhow!(SyntaxError {
-                            kind: SyntaxErrorKind::InvalidTerm,
-                            line: *line,
-                        }));
-                    }
-                    */
-                }
                 _ => {
                     output = Err(anyhow!(SyntaxError {
                         line: 0,
@@ -893,12 +843,12 @@ fn substitute_terms(term: &Term) -> anyhow::Result<Term> {
                     Term::Identifier {
                         name,
                         line: next_line,
-                    } => Term::Variable {
-                        variable: Variable {
+                    } => Term::Value {
+                        value: Data::Signature(Some(Box::new(Variable {
                             name,
                             data: datatype.clone(),
                             nullable: *nullable,
-                        },
+                        }))),
                         line: *line,
                     },
                     Term::DoubleOperatorExpression {
@@ -910,24 +860,18 @@ fn substitute_terms(term: &Term) -> anyhow::Result<Term> {
                         Term::Identifier {
                             name,
                             line: ident_line,
-                        } => Term::Chain {
-                            term: Box::new(Term::Variable {
-                                variable: Variable {
+                        } => Term::DoubleOperatorExpression {
+                            operator,
+                            left: Some(Box::new(Term::Value {
+                                value: Data::Signature(Some(Box::new(Variable {
                                     name: name.clone(),
                                     data: datatype.clone(),
                                     nullable: *nullable,
-                                },
+                                }))),
                                 line: *line,
-                            }),
-                            next: Box::new(Term::DoubleOperatorExpression {
-                                operator,
-                                left: Some(Box::new(Term::Identifier {
-                                    name: name.clone(),
-                                    line: ident_line,
-                                })),
-                                right,
-                                line: op_line,
-                            }),
+                            })),
+                            right,
+                            line: op_line,
                         },
                         _ => {
                             return Err(anyhow!(SyntaxError {
@@ -991,17 +935,6 @@ fn substitute_terms(term: &Term) -> anyhow::Result<Term> {
                     body: Some(Box::new(substitute_terms(next.as_ref())?)),
                     line: *line,
                 });
-            }
-            Term::Table {
-                name,
-                line,
-                body: None,
-            } => {
-                output = Ok(Term::Table {
-                    name: name.clone(),
-                    body: Some(Box::new(substitute_terms(next.as_ref())?)),
-                    line: *line,
-                })
             }
             new_term_unbracket => {
                 if let Term::Identifier {
