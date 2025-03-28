@@ -34,11 +34,7 @@ pub fn declare(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Re
     } else {
         Ok(Data::Array {
             prototype: Box::new(args[0].clone()),
-            value: Some(
-                args.iter()
-                    .map(|dat| Box::new(dat.clone()))
-                    .collect::<Vec<_>>(),
-            ),
+            value: Some(Box::new(args.iter().cloned().collect::<Vec<_>>())),
         })
     }
 }
@@ -84,11 +80,7 @@ pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
             if let Data::Signature(Some(_)) = prototype.as_ref() {
                 value
                     .as_ref()
-                    .map(|v| {
-                        v.iter()
-                            .map(|bx| bx.as_ref().clone())
-                            .collect::<Vec<Data>>()
-                    })
+                    .map(|v| v.iter().cloned().collect::<Vec<Data>>())
                     .unwrap_or_default()
             } else {
                 return Err(anyhow!("invalid column signature"));
@@ -176,12 +168,12 @@ pub fn get_tables(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow:
     if let Some(dbname) = context.lock().unwrap().get_active_database() {
         Ok(Data::Array {
             prototype: Box::new(Data::String(None)),
-            value: Some(
+            value: Some(Box::new(
                 data_store::get_tables(dbname)?
                     .iter()
-                    .map(|tab| Box::new(Data::String(Some(tab.name.clone()))))
+                    .map(|tab| Data::String(Some(tab.name.clone())))
                     .collect::<Vec<_>>(),
-            ),
+            )),
         })
     } else {
         Err(anyhow!("get_tables: no active database"))
@@ -203,13 +195,13 @@ pub fn inspect_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyh
             .ok_or(anyhow!("inspect_table: table {} does not exist", tablename))?;
         Ok(Data::Array {
             prototype: Box::new(Data::String(None)),
-            value: Some(
+            value: Some(Box::new(
                 table
                     .columns
                     .iter()
-                    .map(|tab| Box::new(Data::Signature(Some(Box::new(tab.signature.clone())))))
+                    .map(|tab| Data::Signature(Some(Box::new(tab.signature.clone()))))
                     .collect::<Vec<_>>(),
-            ),
+            )),
         })
     } else {
         Err(anyhow!("inspect_table: no active database"))
@@ -222,12 +214,12 @@ pub fn get_databases(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyh
     }
     Ok(Data::Array {
         prototype: Box::new(Data::String(None)),
-        value: Some(
+        value: Some(Box::new(
             data_store::get_databases()?
                 .iter()
-                .map(|tab| Box::new(Data::String(Some(tab.clone()))))
+                .map(|tab| Data::String(Some(tab.clone())))
                 .collect::<Vec<_>>(),
-        ),
+        )),
     })
 }
 
@@ -244,13 +236,11 @@ pub fn insert(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
                         if let Data::Array {
                             prototype,
                             value: Some(row),
-                        } = bx.as_ref()
+                        } = bx
                         {
-                            row.iter()
-                                .map(|item| item.as_ref().clone())
-                                .collect::<Vec<Data>>()
+                            row.iter().cloned().collect::<Vec<Data>>()
                         } else {
-                            vec![bx.as_ref().clone()]
+                            vec![bx.clone()]
                         }
                     })
                     .collect::<Vec<Vec<Data>>>()
@@ -290,12 +280,15 @@ pub fn select(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
         let result = db.select(tablename.as_str())?;
         Ok(Data::Array {
             prototype: Box::new(Data::Integer(None)),
-            value: Some(result.iter().map(|row| {
-                Box::new(Data::Array {
-                    prototype: Box::new(row[0].clone()),
-                    value: Some(row.iter().map(|dat| Box::new(dat.clone())).collect()),
-                })
-            }).collect()),
+            value: Some(Box::new(
+                result
+                    .iter()
+                    .map(|row| Data::Array {
+                        prototype: Box::new(row[0].clone()),
+                        value: Some(Box::new(row.iter().cloned().collect())),
+                    })
+                    .collect(),
+            )),
         })
     } else {
         Err(anyhow!("read: no active database"))

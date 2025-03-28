@@ -344,9 +344,9 @@ impl ProgramContext {
                     let val = match &val {
                         Data::Array { prototype, value } => value
                             .as_ref()
-                            .unwrap_or(&vec![])
+                            .unwrap_or(&Box::new(vec![]))
                             .iter()
-                            .map(|bx| bx.as_ref().clone())
+                            .cloned()
                             .collect::<Vec<_>>(),
                         other => vec![other.clone()],
                     };
@@ -354,14 +354,23 @@ impl ProgramContext {
                         return Err(anyhow!("Tuple length does not match"));
                     }
                     for (name, value) in names.iter().zip(val.iter()) {
-                        Self::set_var(context.clone(), name.as_str(), value.clone(), *line)?;
+                        Self::set_var(
+                            context.clone(),
+                            name.as_str(),
+                            Data::try_cast(
+                                &Self::get_var(context.clone(), name.as_str(), *line)?,
+                                value,
+                            )
+                            .ok_or(anyhow!("Type mistake"))?,
+                            *line,
+                        )?;
                     }
                     if val.len() == 1 {
                         Ok(val[0].clone())
                     } else {
                         Ok(Data::Array {
                             prototype: Box::new(val[0].clone()),
-                            value: Some(val.into_iter().map(|dat| Box::new(dat)).collect()),
+                            value: Some(Box::new(val.into_iter().collect())),
                         })
                     }
                 }
@@ -382,14 +391,14 @@ impl ProgramContext {
                                     prototype,
                                     value: Some(value),
                                 } => value,
-                                other => vec![Box::new(other.clone())],
+                                other => Box::new(vec![other.clone()]),
                             };
-                            newargs.insert(0, Box::new(left));
+                            newargs.insert(0, left);
                             Term::ProcedureCall {
                                 name: name.clone(),
                                 parameters: Box::new(Term::Value {
                                     value: Data::Array {
-                                        prototype: newargs[0].clone(),
+                                        prototype: Box::new(newargs[0].clone()),
                                         value: Some(newargs),
                                     },
                                     line: *line,
@@ -402,7 +411,7 @@ impl ProgramContext {
                             parameters: Box::new(Term::Value {
                                 value: Data::Array {
                                     prototype: Box::new(left.clone()),
-                                    value: Some(vec![Box::new(left.clone())]),
+                                    value: Some(Box::new(vec![left.clone()])),
                                 },
                                 line: *line,
                             }),
@@ -427,11 +436,7 @@ impl ProgramContext {
                 let val = Self::evaluate_term(context.clone(), parameters.as_ref(), args)?;
                 let params = match val {
                     Data::Array { prototype, value } => value
-                        .map(|val| {
-                            val.iter()
-                                .map(|bx| bx.as_ref().clone())
-                                .collect::<Vec<Data>>()
-                        })
+                        .map(|val| val.iter().cloned().collect::<Vec<Data>>())
                         .unwrap_or_default(),
                     data => vec![data],
                 };
@@ -510,7 +515,7 @@ impl ProgramContext {
         match what {
             Data::Array { prototype, value } => value
                 .as_ref()
-                .map(|vec| vec.iter().map(|bx| bx.as_ref().clone()).collect::<Vec<_>>())
+                .map(|vec| vec.iter().cloned().collect::<Vec<_>>())
                 .unwrap_or(vec![]),
             value => vec![value.clone()],
         }
@@ -537,7 +542,7 @@ impl ProgramContext {
                     (true, false) => {
                         if let Data::Array { value, .. } = left {
                             let mut vec = value.unwrap_or_default();
-                            vec.push(Box::new(right));
+                            vec.push(right);
                             vec
                         } else {
                             panic!()
@@ -546,15 +551,13 @@ impl ProgramContext {
                     (false, true) => {
                         if let Data::Array { value, .. } = right {
                             let mut vec = value.unwrap_or_default();
-                            vec.insert(0, Box::new(left));
+                            vec.insert(0, left);
                             vec
                         } else {
                             panic!()
                         }
                     }
-                    (false, false) => {
-                        vec![Box::new(left), Box::new(right)]
-                    }
+                    (false, false) => Box::new(vec![left, right]),
                     (true, true) => {
                         return Err(anyhow!(
                             "Array yield operator tried concatenating two arrays"
@@ -562,7 +565,7 @@ impl ProgramContext {
                     }
                 };
                 Ok(Data::Array {
-                    prototype: Box::new(res_vec[0].as_ref().clone()),
+                    prototype: Box::new(res_vec[0].clone()),
                     value: Some(res_vec),
                 })
                 // TODO: Handle arrays of arrays
@@ -723,7 +726,7 @@ impl ProgramContext {
             let program = command.clone();
             Self::evaluate(program, parameters)
         } else {
-            Err(anyhow!("Invalid procedure"))
+            Err(anyhow!("Invalid procedure {}", command))
         }
     }
 

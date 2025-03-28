@@ -32,7 +32,12 @@ impl Database {
         let db = Database {
             id_handout: 0,
             record_file: Some(canopydb::Database::new(&obj_path)?),
-            name: path.file_name().ok_or(anyhow!("Invalid database path"))?.to_str().unwrap().to_string(),
+            name: path
+                .file_name()
+                .ok_or(anyhow!("Invalid database path"))?
+                .to_str()
+                .unwrap()
+                .to_string(),
             tables: Vec::new(),
         };
         let tx = db.record_file.as_ref().unwrap().begin_write()?;
@@ -95,7 +100,8 @@ impl Database {
         self.tables.push(table.clone());
         let tx = self.record_file.as_ref().unwrap().begin_write()?;
         {
-            let tree = tx.get_or_create_tree((String::from("table_") + table.name.as_str()).as_bytes())?;
+            let tree =
+                tx.get_or_create_tree((String::from("table_") + table.name.as_str()).as_bytes())?;
         }
         tx.commit()?;
         self.record_file.as_ref().unwrap().sync()?;
@@ -105,7 +111,12 @@ impl Database {
 
     pub fn delete_table(&mut self, name: &str) -> anyhow::Result<()> {
         //self.reload()?;
-        let table =  self.tables.iter().find(|t| t.name == name).ok_or(anyhow!("Table {} not found", name))?.clone();
+        let table = self
+            .tables
+            .iter()
+            .find(|t| t.name == name)
+            .ok_or(anyhow!("Table {} not found", name))?
+            .clone();
         self.tables.retain(|t| t.name != name);
         let tx = self.record_file.as_ref().unwrap().begin_write()?;
         {
@@ -119,10 +130,15 @@ impl Database {
 
     pub fn insert(&mut self, table: &str, values: Vec<Row>) -> anyhow::Result<()> {
         //self.reload()?;
-        let table =  self.tables.iter().find(|t| t.name == table).ok_or(anyhow!("Table {} not found", table))?;
+        let table = self
+            .tables
+            .iter()
+            .find(|t| t.name == table)
+            .ok_or(anyhow!("Table {} not found", table))?;
         let tx = self.record_file.as_mut().unwrap().begin_write()?;
         {
-            let mut table_tree = tx.get_or_create_tree((String::from("table_") + table.name.as_str()).as_bytes())?;
+            let mut table_tree =
+                tx.get_or_create_tree((String::from("table_") + table.name.as_str()).as_bytes())?;
             let mut rows_tree = tx.get_or_create_tree("data".as_bytes())?;
             for value in values {
                 let bson = serde_cbor::to_vec(&value)?;
@@ -139,14 +155,24 @@ impl Database {
 
     pub fn select(&mut self, table: &str) -> anyhow::Result<Vec<Row>> {
         //self.reload()?;
-        let table =  self.tables.iter().find(|t| t.name == table).ok_or(anyhow!("Table {} not found", table))?;
+        let table = self
+            .tables
+            .iter()
+            .find(|t| t.name == table)
+            .ok_or(anyhow!("Table {} not found", table))?;
         let mut results = Vec::new();
         let tx = self.record_file.as_mut().unwrap().begin_read()?;
         {
-            let table_tree = tx.get_tree((String::from("table_") + table.name.as_str()).as_bytes())?.ok_or(anyhow!("Table records not found"))?;
-            let rows_tree = tx.get_tree("data".as_bytes())?.ok_or(anyhow!("Table records not found"))?;;
+            let table_tree = tx
+                .get_tree((String::from("table_") + table.name.as_str()).as_bytes())?
+                .ok_or(anyhow!("Table records not found"))?;
+            let rows_tree = tx
+                .get_tree("data".as_bytes())?
+                .ok_or(anyhow!("Table records not found"))?;
             for key in table_tree.iter()? {
-                results.push(serde_cbor::from_slice::<Row>(rows_tree.get(key?.1.as_ref())?.unwrap().as_ref())?)
+                results.push(serde_cbor::from_slice::<Row>(
+                    rows_tree.get(key?.1.as_ref())?.unwrap().as_ref(),
+                )?)
             }
         }
         self.record_file.as_mut().unwrap().sync()?;
@@ -176,6 +202,7 @@ pub struct Column {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(untagged)]
 pub enum Data {
     String(Option<String>),
     Integer(Option<i64>),
@@ -183,8 +210,10 @@ pub enum Data {
     Boolean(Option<bool>),
     DateTime(Option<NaiveDateTime>),
     Array {
+        #[serde(rename = "p")]
         prototype: Box<Data>,
-        value: Option<Vec<Box<Data>>>,
+        #[serde(rename = "v")]
+        value: Option<Box<Vec<Data>>>,
     },
     Signature(Option<Box<Variable>>),
 }
@@ -230,7 +259,68 @@ impl TryFrom<&str> for Data {
     }
 }
 
+impl TryInto<Vec<u8>> for Data {
+    type Error = anyhow::Error;
+    fn try_into(self) -> Result<Vec<u8>, Self::Error> {
+        let mut bytes = match &self {
+            Data::String(str) => serde_cbor::to_vec(str)?,
+            Data::Integer(int) => serde_cbor::to_vec(int)?,
+            Data::Float(flt) => serde_cbor::to_vec(flt)?,
+            Data::Boolean(bol) => serde_cbor::to_vec(bol)?,
+            Data::DateTime(dtm) => serde_cbor::to_vec(dtm)?,
+            Data::Array { prototype, value } => serde_cbor::to_vec(value)?,
+            Data::Signature(sig) => serde_cbor::to_vec(sig)?,
+        };
+        bytes.insert(0, self.get_type_id());
+        Ok(bytes)
+    }
+}
+
+impl TryFrom<&[u8]> for Data {
+    type Error = anyhow::Error;
+    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
+        if value.len() < 1 {
+            Err(anyhow!("Invalid data"))
+        } else {
+            let dtid = value[0];
+            let ser = &value[1..];
+            Ok(match dtid {
+                0 => Data::String(serde_cbor::from_slice(ser)?),
+                1 => Data::Integer(serde_cbor::from_slice(ser)?),
+                2 => Data::Float(serde_cbor::from_slice(ser)?),
+                3 => Data::Boolean(serde_cbor::from_slice(ser)?),
+                4 => Data::DateTime(serde_cbor::from_slice(ser)?),
+                5 => {
+                    let value = serde_cbor::from_slice::<Option<Box<Vec<Data>>>>(ser)?;
+                    let prototype = Box::new(
+                        value
+                            .as_ref()
+                            .map(|value| value.get(0))
+                            .flatten()
+                            .map_or(Data::String(None), |d| d.clone()),
+                    );
+                    Data::Array { prototype, value }
+                }
+                6 => Data::Signature(serde_cbor::from_slice(ser)?),
+                _ => return Err(anyhow!("Invalid data")),
+            })
+        }
+    }
+}
+
 impl Data {
+    pub fn get_type_id(&self) -> u8 {
+        match self {
+            Data::String(_) => 0,
+            Data::Integer(_) => 1,
+            Data::Float(_) => 2,
+            Data::Boolean(_) => 3,
+            Data::DateTime(_) => 4,
+            Data::Array { .. } => 5,
+            Data::Signature(_) => 6,
+        }
+    }
+
     /// Tries to cast the value to the type of the reference, returns None if it fails
     pub fn try_cast(reference: &Data, value: &Data) -> Option<Data> {
         match reference {
@@ -255,12 +345,12 @@ impl Data {
                         Some(Self::Array {
                             prototype: to_prototype.clone(),
                             value: from_value.clone().map(|vec| {
-                                vec.clone()
-                                    .iter()
-                                    .map(|bx| {
-                                        Box::new(Self::try_cast(to_prototype, bx.as_ref()).unwrap())
-                                    })
-                                    .collect()
+                                Box::new(
+                                    vec.clone()
+                                        .iter()
+                                        .map(|bx| Self::try_cast(to_prototype, bx).unwrap())
+                                        .collect(),
+                                )
                             }),
                         })
                     } else {
@@ -335,9 +425,32 @@ impl Data {
             Data::String(str) => str
                 .clone()
                 .map(|a| {
-                    DateTime::parse_from_rfc3339(a.as_str())
-                        .ok()
-                        .map(|dt| dt.naive_local())
+                    let formats = vec![
+                        "%Y-%m-%d %H:%M:%S",
+                        "%Y-%m-%dT%H:%M:%S",
+                        "%Y-%m-%dT%H:%M:%SZ",
+                        "%Y-%m-%d %H:%M:%S %Z",
+                        "%Y/%m/%d %H:%M:%S",
+                        "%m/%d/%Y %H:%M:%S",
+                        "%m-%d-%Y %H:%M:%S",
+                        "%Y%m%d %H%M%S",
+                        "%Y-%m-%d",
+                        "%m/%d/%Y",
+                        "%H:%M:%S",
+                        "%Y-%m-%d %H:%M:%S.%f",
+                        "%Y-%m-%dT%H:%M:%S.%fZ",
+                    ];
+
+                    for format in formats {
+                        let res = chrono::DateTime::parse_from_str(a.as_str(), format);
+                        if let Ok(datetime) = res {
+                            return Some(datetime.naive_local());
+                        } else {
+                            println!("{:?}", res);
+                        }
+                    }
+
+                    None
                 })
                 .flatten(),
             Data::Integer(int) => int
