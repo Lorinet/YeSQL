@@ -90,7 +90,7 @@ fn handle_connection(mut stream: TcpStream) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn serve_query(body: Option<Vec<u8>>) -> anyhow::Result<database::Data> {
+fn serve_query(body: Option<Vec<u8>>) -> anyhow::Result<database::data::Data> {
     if let Some(body) = body {
         let query = String::from_utf8(body)?;
         let result = script::executor::run_script(query.as_str());

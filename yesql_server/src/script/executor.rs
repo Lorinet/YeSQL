@@ -1,5 +1,5 @@
 use crate::database;
-use crate::database::{data_store, Data, Database, Variable};
+use crate::database::data::{Data, Variable};
 use crate::script::commands;
 use crate::script::dismangler::{dismangle_script, Operator, Term};
 use anyhow::anyhow;
@@ -7,6 +7,7 @@ use fancy_regex::{Captures, Regex};
 use lazy_static::lazy_static;
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
+use std::string;
 use std::sync::{Arc, Mutex};
 
 lazy_static! {
@@ -350,7 +351,7 @@ impl ProgramContext {
                             .collect::<Vec<_>>(),
                         other => vec![other.clone()],
                     };
-                    if (val.len() != names.len()) {
+                    if val.len() != names.len() {
                         return Err(anyhow!("Tuple length does not match"));
                     }
                     for (name, value) in names.iter().zip(val.iter()) {
@@ -492,10 +493,10 @@ impl ProgramContext {
                     .insert(name.clone(), program);
                 Ok(Data::Integer(Some(1)))
             }
-            Term::Value { value, line } => match value {
+            Term::Value { value, line } => match value.clone() {
                 Data::String(Some(string)) => Ok(Data::String(Some(format_string(
                     context.clone(),
-                    string,
+                    string.as_str(),
                     *line,
                 )))),
                 _ => Ok(value.clone()),
@@ -509,16 +510,6 @@ impl ProgramContext {
             kind: RuntimeErrorKind::InvalidOperator,
             line,
         }))
-    }
-
-    fn flatten(what: &Data) -> Vec<Data> {
-        match what {
-            Data::Array { prototype, value } => value
-                .as_ref()
-                .map(|vec| vec.iter().cloned().collect::<Vec<_>>())
-                .unwrap_or(vec![]),
-            value => vec![value.clone()],
-        }
     }
 
     /// Applies an operator over two Datas

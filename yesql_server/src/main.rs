@@ -1,5 +1,5 @@
-use std::{env, fs};
-use yesql_server::{script, server};
+use std::env;
+use yesql_server::server;
 
 extern crate yesql_server;
 

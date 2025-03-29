@@ -1,9 +1,9 @@
 use crate::database;
-use crate::database::{data_store, Data};
+use crate::database::data::Data;
+use crate::database::{Database, DATA_FOLDER, LOADED_DATABASES};
 use crate::script::executor::ProgramContext;
 use anyhow::anyhow;
-use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::fs;
 use std::sync::{Arc, Mutex};
 
 pub fn message(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
@@ -57,7 +57,12 @@ pub fn create_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> an
         return Err(anyhow!("create_database takes exactly one argument"));
     }
     if let Data::String(Some(dbname)) = args.first().unwrap() {
-        data_store::create_database(dbname)?;
+        let file = DATA_FOLDER.join(dbname.to_string());
+        let db = Database::new(&file)?;
+        LOADED_DATABASES
+            .lock()
+            .expect("Mutex error")
+            .insert(dbname.to_string(), db);
     } else {
         return Err(anyhow!("use_database: no name specified"));
     }
@@ -106,7 +111,15 @@ pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
         primary_key: None,
         columns,
     };
-    data_store::create_table(dbname.as_str(), table)?;
+    let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
+    if db_lock.contains_key(dbname.as_str()) {
+        db_lock
+            .get_mut(dbname.as_str())
+            .unwrap()
+            .create_table(table)?;
+    } else {
+        return Err(anyhow!("Database {} does not exist", dbname));
+    }
     Ok(args[1].clone())
 }
 
@@ -115,11 +128,22 @@ pub fn use_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
         return Err(anyhow!("use_database takes exactly one argument"));
     }
     if let Data::String(Some(dbname)) = args.first().unwrap() {
-        data_store::load_database(dbname)?;
+        if !LOADED_DATABASES.lock().unwrap().contains_key(dbname) {
+            let file = DATA_FOLDER.join(dbname.to_string());
+            if file.exists() {
+                let db = Database::load(&file)?;
+                LOADED_DATABASES
+                    .lock()
+                    .expect("Mutex error")
+                    .insert(dbname.to_string(), db);
+            } else {
+                return Err(anyhow!("Database {} does not exist", dbname));
+            }
+        }
         context
             .lock()
             .expect("Nutex error")
-            .set_active_database(Some(dbname.as_str()))
+            .set_active_database(Some(dbname))
     } else {
         return Err(anyhow!("use_database: no name specified"));
     }
@@ -131,7 +155,16 @@ pub fn delete_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> an
         return Err(anyhow!("use_database takes exactly one argument"));
     }
     if let Data::String(Some(dbname)) = args.first().unwrap() {
-        data_store::delete_database(dbname)?;
+        let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
+        if db_lock.contains_key(dbname) {
+            db_lock.remove(dbname);
+            let file = DATA_FOLDER
+                .join(dbname.to_string())
+                .join(dbname.to_string() + ".ysd");
+            fs::remove_file(&file)?;
+        } else {
+            return Err(anyhow!("Database {} does not exist", dbname));
+        }
         context
             .lock()
             .expect("Nutex error")
@@ -150,7 +183,12 @@ pub fn delete_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
         context.lock().unwrap().get_active_database(),
         args.first().unwrap(),
     ) {
-        data_store::delete_table(dbname, tablename)?;
+        let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
+        if db_lock.contains_key(dbname) {
+            db_lock.get_mut(dbname).unwrap().delete_table(tablename)?;
+        } else {
+            return Err(anyhow!("Database {} does not exist", dbname));
+        }
         context
             .lock()
             .expect("Nutex error")
@@ -166,10 +204,17 @@ pub fn get_tables(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow:
         return Err(anyhow!("get_tables ain't taking no arguments"));
     }
     if let Some(dbname) = context.lock().unwrap().get_active_database() {
+        let tables;
+        let db_lock = LOADED_DATABASES.lock().expect("Mutex error");
+        if db_lock.contains_key(dbname) {
+            tables = db_lock.get(dbname).unwrap().get_tables()?;
+        } else {
+            return Err(anyhow!("Database {} does not exist", dbname));
+        }
         Ok(Data::Array {
             prototype: Box::new(Data::String(None)),
             value: Some(Box::new(
-                data_store::get_tables(dbname)?
+                tables
                     .iter()
                     .map(|tab| Data::String(Some(tab.name.clone())))
                     .collect::<Vec<_>>(),
@@ -188,11 +233,13 @@ pub fn inspect_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyh
         context.lock().unwrap().get_active_database(),
         args.first().unwrap(),
     ) {
-        let tables = data_store::get_tables(dbname)?;
-        let table = tables
-            .iter()
-            .find(|tab| tab.name.as_str() == tablename)
-            .ok_or(anyhow!("inspect_table: table {} does not exist", tablename))?;
+        let table;
+        let db_lock = LOADED_DATABASES.lock().expect("Mutex error");
+        if db_lock.contains_key(dbname) {
+            table = db_lock.get(dbname).unwrap().get_table(tablename)?;
+        } else {
+            return Err(anyhow!("Database {} does not exist", dbname));
+        }
         Ok(Data::Array {
             prototype: Box::new(Data::String(None)),
             value: Some(Box::new(
@@ -215,8 +262,10 @@ pub fn get_databases(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyh
     Ok(Data::Array {
         prototype: Box::new(Data::String(None)),
         value: Some(Box::new(
-            data_store::get_databases()?
-                .iter()
+            fs::read_dir(&*DATA_FOLDER)?
+                .filter(|dir| dir.is_ok())
+                .filter(|dir| dir.as_ref().unwrap().path().is_dir())
+                .map(|dir| dir.unwrap().file_name().to_str().unwrap().to_string())
                 .map(|tab| Data::String(Some(tab.clone())))
                 .collect::<Vec<_>>(),
         )),
@@ -252,7 +301,7 @@ pub fn insert(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
         context.lock().unwrap().get_active_database(),
         args.first().unwrap(),
     ) {
-        let mut db_lock = data_store::LOADED_DATABASES.lock().expect("Mutex error");
+        let mut db_lock = database::LOADED_DATABASES.lock().expect("Mutex error");
         if !db_lock.contains_key(dbname) {
             return Err(anyhow!("insert: database {} does not exist", dbname));
         }
@@ -272,7 +321,7 @@ pub fn select(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
         context.lock().unwrap().get_active_database(),
         args.first().unwrap(),
     ) {
-        let mut db_lock = data_store::LOADED_DATABASES.lock().expect("Mutex error");
+        let mut db_lock = database::LOADED_DATABASES.lock().expect("Mutex error");
         if !db_lock.contains_key(dbname) {
             return Err(anyhow!("read: database {} does not exist", dbname));
         }

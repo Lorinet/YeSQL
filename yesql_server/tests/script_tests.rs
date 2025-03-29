@@ -1,5 +1,5 @@
 use yesql_server;
-use yesql_server::database::Data;
+use yesql_server::database::data::Data;
 use yesql_server::script::executor::run_script;
 
 // homework for the machine
