@@ -7,7 +7,6 @@ use std::{
 };
 
 use anyhow::bail;
-use log::{info, warn};
 
 #[derive(Debug)]
 pub enum HttpError {

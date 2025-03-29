@@ -451,7 +451,7 @@ fn process_block(
 
     let mut escaped = false;
     let mut in_string = false;
-    let mut is_comment = false;
+    let is_comment = false;
     loop {
         let character = code.next();
         if let Some(character) = character {

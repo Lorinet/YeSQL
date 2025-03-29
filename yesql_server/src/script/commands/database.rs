@@ -1,0 +1,90 @@
+use std::fs;
+use std::sync::{Arc, Mutex};
+use anyhow::anyhow;
+use crate::database::data::Data;
+pub(crate) use crate::database::{Database, DATA_FOLDER, LOADED_DATABASES};
+use crate::script::executor::ProgramContext;
+
+pub fn create_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 1 {
+        return Err(anyhow!("create_database takes exactly one argument"));
+    }
+    if let Data::String(Some(dbname)) = args.first().unwrap() {
+        let file = DATA_FOLDER.join(dbname.to_string());
+        let db = Database::new(&file)?;
+        LOADED_DATABASES
+            .lock()
+            .expect("Mutex error")
+            .insert(dbname.to_string(), db);
+    } else {
+        return Err(anyhow!("use_database: no name specified"));
+    }
+    Ok(Data::Integer(Some(0)))
+}
+
+pub fn use_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 1 {
+        return Err(anyhow!("use_database takes exactly one argument"));
+    }
+    if let Data::String(Some(dbname)) = args.first().unwrap() {
+        if !LOADED_DATABASES.lock().unwrap().contains_key(dbname) {
+            let file = DATA_FOLDER.join(dbname.to_string());
+            if file.exists() {
+                let db = Database::load(&file)?;
+                LOADED_DATABASES
+                    .lock()
+                    .expect("Mutex error")
+                    .insert(dbname.to_string(), db);
+            } else {
+                return Err(anyhow!("Database {} does not exist", dbname));
+            }
+        }
+        context
+            .lock()
+            .expect("Nutex error")
+            .set_active_database(Some(dbname))
+    } else {
+        return Err(anyhow!("use_database: no name specified"));
+    }
+    Ok(Data::Integer(Some(0)))
+}
+
+pub fn delete_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 1 {
+        return Err(anyhow!("use_database takes exactly one argument"));
+    }
+    if let Data::String(Some(dbname)) = args.first().unwrap() {
+        let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
+        if db_lock.contains_key(dbname) {
+            db_lock.remove(dbname);
+        }
+        let file = DATA_FOLDER
+            .join(dbname.to_string());
+        fs::remove_dir_all(&file)?;
+        context
+            .lock()
+            .expect("Nutex error")
+            .set_active_database(None)
+    } else {
+        return Err(anyhow!("use_database: no name specified"));
+    }
+    Ok(Data::Integer(Some(0)))
+}
+
+
+pub fn get_databases(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 0 {
+        return Err(anyhow!("get_databases ain't taking no arguments"));
+    }
+    Ok(Data::Array {
+        prototype: Box::new(Data::String(None)),
+        value: Some(Box::new(
+            fs::read_dir(&*DATA_FOLDER)?
+                .filter(|dir| dir.is_ok())
+                .filter(|dir| dir.as_ref().unwrap().path().is_dir())
+                .map(|dir| dir.unwrap().file_name().to_str().unwrap().to_string())
+                .map(|tab| Data::String(Some(tab.clone())))
+                .collect::<Vec<_>>(),
+        )),
+    })
+}

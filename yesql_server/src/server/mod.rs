@@ -2,23 +2,14 @@ pub mod http;
 pub mod threadpool;
 
 use anyhow::anyhow;
-use log::{error, info, warn};
+use log::{error, info};
 use once_cell::sync::Lazy;
-use std::{collections::BTreeMap, env};
-use std::fs::File;
-use std::path::PathBuf;
+use std::collections::BTreeMap;
 use std::{
-    collections::HashMap,
-    error::Error,
-    fs,
-    io::{prelude::*, BufReader},
+    io::prelude::*,
     net::{TcpListener, TcpStream},
-    sync::*,
-    thread,
-    time::Duration,
 };
 use crate::{database, script};
-use self::http::{HttpError, ParameterValue};
 
 static CONTENT_TYPES: Lazy<BTreeMap<&str, &str>> = Lazy::new(|| {
     BTreeMap::from([

@@ -1,54 +1,16 @@
-use crate::database;
 use crate::database::data::{Data, Variable};
-use crate::script::commands;
+use crate::script::commands::*;
 use crate::script::dismangler::{dismangle_script, Operator, Term};
 use anyhow::anyhow;
 use fancy_regex::{Captures, Regex};
 use lazy_static::lazy_static;
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
-use std::string;
 use std::sync::{Arc, Mutex};
+use crate::script;
+use crate::script::commands;
 
-lazy_static! {
-    /// Internal commands supported by shell
-    static ref INTERNAL_COMMANDS: BTreeMap<String, ProgramContext> = {
-        let mut table = BTreeMap::default();
-        table.insert(String::from("let"), ProgramContext::from_function(None, "let", commands::declare));
-        table.insert(String::from("default"), ProgramContext::from_function(None, "default", commands::default));
-        table.insert(String::from("get_databases"), ProgramContext::from_function(None, "get_databases", commands::get_databases));
-        table.insert(String::from("get_tables"), ProgramContext::from_function(None, "get_tables", commands::get_tables));
-        table.insert(String::from("inspect_table"), ProgramContext::from_function(None, "inspect_table", commands::inspect_table));
-        table.insert(
-            String::from("message"),
-            ProgramContext::from_function(None, "message", commands::message),
-        );
-        table.insert(
-            String::from("create_database"),
-            ProgramContext::from_function(None, "create_database", commands::create_database),
-        );
-        table.insert(
-            String::from("use_database"),
-            ProgramContext::from_function(None, "use_database", commands::use_database),
-        );
-        table.insert(
-            String::from("delete_database"),
-            ProgramContext::from_function(None, "delete_database", commands::delete_database),
-        );
-        table.insert(
-            String::from("create_table"),
-            ProgramContext::from_function(None, "create_table", commands::create_table),
-        );
-        table.insert(
-            String::from("delete_table"),
-            ProgramContext::from_function(None, "delete_table", commands::delete_table),
-        );
-        table.insert(String::from("inspect_table"), ProgramContext::from_function(None, "inspect_table", commands::inspect_table));
-        table.insert(String::from("insert"), ProgramContext::from_function(None, "insert", commands::insert));
-        table.insert(String::from("select"), ProgramContext::from_function(None, "select", commands::select));
-        table
-    };
-}
+
 
 /// The type of script runtime error
 #[derive(Debug, Copy, Clone)]
@@ -217,7 +179,7 @@ impl ProgramContext {
 
     /// Evaluates the shell program contained within the context
     pub fn evaluate(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
-        let mut context_lock = context.lock().unwrap();
+        let context_lock = context.lock().unwrap();
         let cmd = context_lock.command.clone();
         drop(context_lock);
         match cmd {

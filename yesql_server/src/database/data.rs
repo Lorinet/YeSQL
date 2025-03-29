@@ -61,68 +61,7 @@ impl TryFrom<&str> for Data {
     }
 }
 
-impl TryInto<Vec<u8>> for Data {
-    type Error = anyhow::Error;
-    fn try_into(self) -> Result<Vec<u8>, Self::Error> {
-        let mut bytes = match &self {
-            Data::String(str) => serde_cbor::to_vec(str)?,
-            Data::Integer(int) => serde_cbor::to_vec(int)?,
-            Data::Float(flt) => serde_cbor::to_vec(flt)?,
-            Data::Boolean(bol) => serde_cbor::to_vec(bol)?,
-            Data::DateTime(dtm) => serde_cbor::to_vec(dtm)?,
-            Data::Array { prototype, value } => serde_cbor::to_vec(value)?,
-            Data::Signature(sig) => serde_cbor::to_vec(sig)?,
-        };
-        bytes.insert(0, self.get_type_id());
-        Ok(bytes)
-    }
-}
-
-impl TryFrom<&[u8]> for Data {
-    type Error = anyhow::Error;
-    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
-        if value.len() < 1 {
-            Err(anyhow!("Invalid data"))
-        } else {
-            let dtid = value[0];
-            let ser = &value[1..];
-            Ok(match dtid {
-                0 => Data::String(serde_cbor::from_slice(ser)?),
-                1 => Data::Integer(serde_cbor::from_slice(ser)?),
-                2 => Data::Float(serde_cbor::from_slice(ser)?),
-                3 => Data::Boolean(serde_cbor::from_slice(ser)?),
-                4 => Data::DateTime(serde_cbor::from_slice(ser)?),
-                5 => {
-                    let value = serde_cbor::from_slice::<Option<Box<Vec<Data>>>>(ser)?;
-                    let prototype = Box::new(
-                        value
-                            .as_ref()
-                            .map(|value| value.get(0))
-                            .flatten()
-                            .map_or(Data::String(None), |d| d.clone()),
-                    );
-                    Data::Array { prototype, value }
-                }
-                6 => Data::Signature(serde_cbor::from_slice(ser)?),
-                _ => return Err(anyhow!("Invalid data")),
-            })
-        }
-    }
-}
-
 impl Data {
-    pub fn get_type_id(&self) -> u8 {
-        match self {
-            Data::String(_) => 0,
-            Data::Integer(_) => 1,
-            Data::Float(_) => 2,
-            Data::Boolean(_) => 3,
-            Data::DateTime(_) => 4,
-            Data::Array { .. } => 5,
-            Data::Signature(_) => 6,
-        }
-    }
-
     /// Tries to cast the value to the type of the reference, returns None if it fails
     pub fn try_cast(reference: &Data, value: &Data) -> Option<Data> {
         match reference {
@@ -188,7 +127,7 @@ impl Data {
             Data::Float(flt) => flt.map(|a| a != 0.0),
             Data::Boolean(bool) => bool.clone(),
             Data::DateTime(_) => None,
-            Data::Array { value, .. } => None,
+            Data::Array {  .. } => None,
             Data::Signature(signature) => {
                 signature.as_ref().map(|sig| sig.data.as_bool()).flatten()
             }
@@ -203,7 +142,7 @@ impl Data {
             Data::Float(flt) => flt.map(|a| a as i64),
             Data::Boolean(bool) => bool.map(|a| if a { 1 } else { 0 }),
             Data::DateTime(dtm) => dtm.map(|a| a.timestamp_millis()),
-            Data::Array { value, .. } => None,
+            Data::Array {  .. } => None,
             Data::Signature(signature) => signature.as_ref().map(|sig| sig.data.as_i64()).flatten(),
         }
     }
@@ -216,7 +155,7 @@ impl Data {
             Data::Float(flt) => flt.clone(),
             Data::Boolean(bool) => bool.map(|a| if a { 1.0 } else { 0.0 }),
             Data::DateTime(dtm) => dtm.map(|a| f64::from(a.timestamp_millis() as i32)),
-            Data::Array { value, .. } => None,
+            Data::Array {  .. } => None,
             Data::Signature(signature) => signature.as_ref().map(|sig| sig.data.as_f64()).flatten(),
         }
     }
@@ -227,7 +166,7 @@ impl Data {
             Data::String(str) => str
                 .clone()
                 .map(|a| {
-                    let formats = vec![
+                    let formats_datetime = vec![
                         "%Y-%m-%d %H:%M:%S",
                         "%Y-%m-%dT%H:%M:%S",
                         "%Y-%m-%dT%H:%M:%SZ",
@@ -236,17 +175,52 @@ impl Data {
                         "%m/%d/%Y %H:%M:%S",
                         "%m-%d-%Y %H:%M:%S",
                         "%Y%m%d %H%M%S",
-                        "%Y-%m-%d",
-                        "%m/%d/%Y",
-                        "%H:%M:%S",
                         "%Y-%m-%d %H:%M:%S.%f",
                         "%Y-%m-%dT%H:%M:%S.%fZ",
-                    ];
+                        "%Y.%m.%d. %H:%M:%S",
+                        "%d.%m.%Y. %H:%M:%S",
+                        "%Y.%m.%d. %H:%M",
+                        "%d.%m.%Y. %H:%M",
+                        ];
+                    let formats_date = vec![
+                        "%Y-%m-%d",
+                        "%m/%d/%Y",
+                        "%Y%m%d",
+                        "%m%d%Y",
+                        "%d-%m-%Y",
+                        "%d.%m.%Y",
+                        "%Y.%m.%d",
+                        "%Y/%m/%d"
+                        ];
+                    let formats_time = vec![
+                        "%H:%M:%S.%f",
+                        "%H:%M:%S.%fZ",
+                        "%H:%M:%S",
+                        "%H:%M"
+                        ];
 
-                    for format in formats {
-                        let res = chrono::DateTime::parse_from_str(a.as_str(), format);
+                    for format in formats_datetime {
+                        let res = chrono::NaiveDateTime::parse_from_str(a.as_str(), format);
                         if let Ok(datetime) = res {
-                            return Some(datetime.naive_local());
+                            return Some(datetime);
+                        } else {
+                            println!("{:?}", res);
+                        }
+                    }
+
+                    for format in formats_date {
+                        let res = chrono::NaiveDate::parse_from_str(a.as_str(), format);
+                        if let Ok(datetime) = res {
+                            return Some(datetime.and_time(chrono::NaiveTime::from_num_seconds_from_midnight_opt(0, 0).unwrap()));
+                        } else {
+                            println!("{:?}", res);
+                        }
+                    }
+
+                    for format in formats_time {
+                        let res = chrono::NaiveTime::parse_from_str(a.as_str(), format);
+                        if let Ok(datetime) = res {
+                            return Some(chrono::NaiveDate::from_ymd_opt(0, 0, 0).unwrap().and_time(datetime));
                         } else {
                             println!("{:?}", res);
                         }
@@ -263,7 +237,7 @@ impl Data {
                 .flatten(),
             Data::Boolean(bool) => None,
             Data::DateTime(dtm) => dtm.clone(),
-            Data::Array { value, .. } => None,
+            Data::Array {  .. } => None,
             Data::Signature(signature) => signature
                 .as_ref()
                 .map(|sig| sig.data.as_date_time())
