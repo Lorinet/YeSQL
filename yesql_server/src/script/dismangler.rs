@@ -60,6 +60,7 @@ pub enum Operator {
     BitwiseNot,
     Yield,
     Stream,
+    Associate,
 }
 
 impl TryFrom<&str> for Operator {
@@ -91,6 +92,7 @@ impl TryFrom<&str> for Operator {
             "~" => Ok(Self::BitwiseNot),
             "," => Ok(Self::Yield),
             ">>=" => Ok(Self::Stream),
+            ":" => Ok(Self::Associate),
             _ => Err(SyntaxErrorKind::InvalidTerm),
         }
     }
@@ -100,7 +102,8 @@ impl Operator {
     pub fn precedence(&self) -> u8 {
         match &self {
             Operator::Set => 11,
-            Operator::Stream => 12,
+            Operator::Associate => 12,
+            Operator::Stream => 13,
             Operator::Equals => 5,
             Operator::NotEquals => 5,
             Operator::And => 9,
@@ -121,7 +124,7 @@ impl Operator {
             Operator::ShiftRight => 3,
             Operator::Not => 0,
             Operator::BitwiseNot => 0,
-            Operator::Yield => 13,
+            Operator::Yield => 14,
         }
     }
 
@@ -129,6 +132,8 @@ impl Operator {
         match &self {
             Operator::Not => Associativity::Right,
             Operator::Set => Associativity::Right,
+            Operator::Yield => Associativity::Right,
+            Operator::Associate => Associativity::Right,
             _ => Associativity::Left,
         }
     }
@@ -555,13 +560,13 @@ fn dismangle_brackets(iter: &mut Peekable<impl Iterator<Item = char>>) -> anyhow
         if let Some(character) = character {
             if !in_command {
                 let needs_unescape = escape;
-                if (character.is_whitespace() || character == ',') && !in_string {
+                if (character.is_whitespace() || character == ',' || character == ':') && !in_string {
                     // process current item
                     let new = current_item.trim().to_string();
                     if !new.is_empty() {
                         root_parenthesis.add(Group::Item(new));
                     }
-                    if character == ',' {
+                    if character == ',' || character == ':' {
                         root_parenthesis.add(Group::Item(String::from(character)));
                     }
                     current_item = String::new();
@@ -629,14 +634,14 @@ fn identify_items(group: &Group, line: usize) -> anyhow::Result<Term> {
         static ref STRING: Regex = Regex::new("\"((?:\\\\\\\"|[^\"])*)\"").unwrap();
         static ref VARIABLE: Regex = Regex::new("(?:\\s*([\\w\\d_]+)\\s*)").unwrap();
         static ref OPERATOR: Regex = Regex::new(
-            "(?:\\s*(>>=|==|=|&&|\\|\\||<<|>>|!=|<=|<|>=|>|\\+|\\-|\\*|\\/|%|&|\\||\\^|!|~|,)?\\s*)"
+            "(?:\\s*(:|>>=|==|=|&&|\\|\\||<<|>>|!=|<=|<|>=|>|\\+|\\-|\\*|\\/|%|&|\\||\\^|!|~|,)?\\s*)"
         )
         .unwrap();
         static ref KEYWORD: Regex =
             Regex::new("(?:(?<![\\w_&%$])(if|but|otherwise|while|table|command)(?![\\w_&%$]))")
                 .unwrap();
         static ref DATATYPE: Regex = Regex::new(
-            "(?:(?<![\\w_&%$])(integer|float|boolean|string|datetime)(\\(\\))?\\??(?![\\w_&%$]))"
+            "(?:(?<![\\w_&%$])(integer|float|boolean|string|datetime|list|map)\\??(?![\\w_&%$]))"
         )
         .unwrap();
         static ref BOOLEAN: Regex =

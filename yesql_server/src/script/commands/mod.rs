@@ -14,6 +14,7 @@ lazy_static! {
     pub static ref INTERNAL_COMMANDS: BTreeMap<String, ProgramContext> = {
         let mut table = BTreeMap::default();
         table.insert(String::from("let"), ProgramContext::from_function(None, "let", data::declare));
+        table.insert(String::from("get"), ProgramContext::from_function(None, "get", data::get));
         table.insert(String::from("default"), ProgramContext::from_function(None, "default", data::default));
         table.insert(String::from("get_databases"), ProgramContext::from_function(None, "get_databases", database::get_databases));
         table.insert(String::from("get_tables"), ProgramContext::from_function(None, "get_tables", table::get_tables));

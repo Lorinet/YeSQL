@@ -1,7 +1,8 @@
-use std::sync::{Arc, Mutex};
-use anyhow::anyhow;
 use crate::database::data::Data;
 use crate::script::executor::ProgramContext;
+use anyhow::anyhow;
+use std::ops::Index;
+use std::sync::{Arc, Mutex};
 
 pub fn declare(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     for signature in args {
@@ -21,10 +22,9 @@ pub fn declare(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Re
     if args.len() == 1 {
         Ok(args[0].clone())
     } else {
-        Ok(Data::Array {
-            prototype: Box::new(args[0].clone()),
-            value: Some(Box::new(args.iter().cloned().collect::<Vec<_>>())),
-        })
+        Ok(Data::Array(Some(Box::new(
+            args.iter().cloned().collect::<Vec<_>>(),
+        ))))
     }
 }
 
@@ -38,5 +38,24 @@ pub fn default(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Re
         Ok(Data::Signature(Some(Box::new(sig))))
     } else {
         Err(anyhow!("default: expected signature"))
+    }
+}
+
+pub fn get(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 2 {
+        return Err(anyhow!("take: expected 2 arguments"));
+    }
+    match (&args[0], &args[1]) {
+        (Data::Array(Some(array)), Data::Integer(Some(index))) => array
+            .get(index.clone() as usize)
+            .cloned()
+            .ok_or(anyhow!("List index out of bounds")),
+        (Data::Map(Some(map)), key) => map.get(key).cloned().ok_or(anyhow!("Key not found in map")),
+        (Data::String(Some(string)), Data::Integer(Some(index))) => string
+            .chars()
+            .nth(index.clone() as usize)
+            .map(|char| Data::String(Some(String::from(char))))
+            .ok_or(anyhow!("String index out of bounds")),
+        _ => Err(anyhow!("take: expected array, map or string with valid indexes"))
     }
 }

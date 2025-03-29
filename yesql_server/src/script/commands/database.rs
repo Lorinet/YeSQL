@@ -1,9 +1,9 @@
-use std::fs;
-use std::sync::{Arc, Mutex};
-use anyhow::anyhow;
 use crate::database::data::Data;
 pub(crate) use crate::database::{Database, DATA_FOLDER, LOADED_DATABASES};
 use crate::script::executor::ProgramContext;
+use anyhow::anyhow;
+use std::fs;
+use std::sync::{Arc, Mutex};
 
 pub fn create_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() != 1 {
@@ -58,8 +58,7 @@ pub fn delete_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> an
         if db_lock.contains_key(dbname) {
             db_lock.remove(dbname);
         }
-        let file = DATA_FOLDER
-            .join(dbname.to_string());
+        let file = DATA_FOLDER.join(dbname.to_string());
         fs::remove_dir_all(&file)?;
         context
             .lock()
@@ -71,20 +70,16 @@ pub fn delete_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> an
     Ok(Data::Integer(Some(0)))
 }
 
-
 pub fn get_databases(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() != 0 {
         return Err(anyhow!("get_databases ain't taking no arguments"));
     }
-    Ok(Data::Array {
-        prototype: Box::new(Data::String(None)),
-        value: Some(Box::new(
-            fs::read_dir(&*DATA_FOLDER)?
-                .filter(|dir| dir.is_ok())
-                .filter(|dir| dir.as_ref().unwrap().path().is_dir())
-                .map(|dir| dir.unwrap().file_name().to_str().unwrap().to_string())
-                .map(|tab| Data::String(Some(tab.clone())))
-                .collect::<Vec<_>>(),
-        )),
-    })
+    Ok(Data::Array(Some(Box::new(
+        fs::read_dir(&*DATA_FOLDER)?
+            .filter(|dir| dir.is_ok())
+            .filter(|dir| dir.as_ref().unwrap().path().is_dir())
+            .map(|dir| dir.unwrap().file_name().to_str().unwrap().to_string())
+            .map(|tab| Data::String(Some(tab.clone())))
+            .collect::<Vec<_>>(),
+    ))))
 }

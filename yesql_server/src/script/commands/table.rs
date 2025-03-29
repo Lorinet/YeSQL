@@ -1,9 +1,9 @@
-use std::sync::{Arc, Mutex};
-use anyhow::anyhow;
-use crate::database::{data::Data, Column, Table};
 use crate::database::LOADED_DATABASES;
+use crate::database::{data::Data, Column, Table};
 use crate::script::commands::database;
 use crate::script::executor::ProgramContext;
+use anyhow::anyhow;
+use std::sync::{Arc, Mutex};
 
 pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() != 2 {
@@ -17,8 +17,8 @@ pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
     drop(context_lock);
     let table_name = args[0].as_string().unwrap();
     let signatures = match &args[1] {
-        Data::Array { prototype, value } => {
-            if let Data::Signature(Some(_)) = prototype.as_ref() {
+        Data::Array(value) => {
+            if let Some(Data::Signature(Some(_))) = &args[1].prototype() {
                 value
                     .as_ref()
                     .map(|v| v.iter().cloned().collect::<Vec<Data>>())
@@ -59,7 +59,6 @@ pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
     Ok(args[1].clone())
 }
 
-
 pub fn delete_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() != 1 {
         return Err(anyhow!("delete_table takes exactly one argument"));
@@ -96,15 +95,12 @@ pub fn get_tables(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow:
         } else {
             return Err(anyhow!("Database {} does not exist", dbname));
         }
-        Ok(Data::Array {
-            prototype: Box::new(Data::String(None)),
-            value: Some(Box::new(
-                tables
-                    .iter()
-                    .map(|tab| Data::String(Some(tab.name.clone())))
-                    .collect::<Vec<_>>(),
-            )),
-        })
+        Ok(Data::Array(Some(Box::new(
+            tables
+                .iter()
+                .map(|tab| Data::String(Some(tab.name.clone())))
+                .collect::<Vec<_>>(),
+        ))))
     } else {
         Err(anyhow!("get_tables: no active database"))
     }
@@ -125,16 +121,13 @@ pub fn inspect_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyh
         } else {
             return Err(anyhow!("Database {} does not exist", dbname));
         }
-        Ok(Data::Array {
-            prototype: Box::new(Data::String(None)),
-            value: Some(Box::new(
-                table
-                    .columns
-                    .iter()
-                    .map(|tab| Data::Signature(Some(Box::new(tab.signature.clone()))))
-                    .collect::<Vec<_>>(),
-            )),
-        })
+        Ok(Data::Array(Some(Box::new(
+            table
+                .columns
+                .iter()
+                .map(|tab| Data::Signature(Some(Box::new(tab.signature.clone()))))
+                .collect::<Vec<_>>(),
+        ))))
     } else {
         Err(anyhow!("inspect_table: no active database"))
     }

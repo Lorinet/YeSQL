@@ -1,28 +1,72 @@
+use crate::script::dismangler;
 use anyhow::anyhow;
 use chrono::{DateTime, NaiveDateTime};
 use serde::{Deserialize, Serialize};
-use crate::script::dismangler;
+use std::cmp::PartialEq;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::Hash;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(untagged)]
 pub enum Data {
+    #[serde(rename = "\u{0001}")]
     String(Option<String>),
+    #[serde(rename = "\u{0002}")]
     Integer(Option<i64>),
+    #[serde(rename = "\u{0003}")]
     Float(Option<f64>),
+    #[serde(rename = "\u{0004}")]
     Boolean(Option<bool>),
+    #[serde(rename = "\u{0005}")]
     DateTime(Option<NaiveDateTime>),
-    Array {
-        #[serde(rename = "p")]
-        prototype: Box<Data>,
-        #[serde(rename = "v")]
-        value: Option<Box<Vec<Data>>>,
-    },
+    #[serde(rename = "\u{0006}")]
     Signature(Option<Box<Variable>>),
+    #[serde(rename = "\u{0007}")]
+    Array(Option<Box<Vec<Data>>>),
+    #[serde(rename = "\u{0008}")]
+    Map(Option<Box<BTreeMap<Data, Data>>>),
 }
+
+impl Eq for Data {}
 
 impl PartialEq for Data {
     fn eq(&self, other: &Self) -> bool {
-        std::mem::discriminant(self) == std::mem::discriminant(other)
+        match self {
+            Data::String(a) => a.clone() == other.as_string(),
+            Data::Integer(a) => a.clone() == other.as_i64(),
+            Data::Float(a) => a.clone() == other.as_f64(),
+            Data::Boolean(a) => a.clone() == other.as_bool(),
+            Data::DateTime(a) => a.clone() == other.as_date_time(),
+            Data::Signature(a) => a.clone().map(|bx| bx.as_ref().clone()) == other.as_signature(),
+            Data::Array(a) => a.clone().map(|bx| bx.as_ref().clone()) == other.as_array(),
+            Data::Map(a) => a.clone().map(|bx| bx.as_ref().clone()) == other.as_map(),
+        }
+    }
+}
+
+impl PartialOrd for Data {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        match self {
+            Data::String(a) => a.clone().partial_cmp(&other.as_string()),
+            Data::Integer(a) => a.clone().partial_cmp(&other.as_i64()),
+            Data::Float(a) => a.clone().partial_cmp(&other.as_f64()),
+            Data::Boolean(a) => a.clone().partial_cmp(&other.as_bool()),
+            Data::DateTime(a) => a.clone().partial_cmp(&other.as_date_time()),
+            Data::Signature(a) => None,
+            Data::Array(a) => a.clone().map(|bx| bx.as_ref().clone()).partial_cmp(&other.as_array()),
+            Data::Map(a) => None,
+        }
+    }
+}
+
+impl Ord for Data {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.partial_cmp(other).unwrap_or(std::cmp::Ordering::Less)
+    }
+}
+
+impl Hash for Data {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        serde_cbor::to_vec(self).unwrap().hash(state);
     }
 }
 
@@ -35,33 +79,39 @@ impl TryFrom<&str> for Data {
             "float" => Ok(Data::Float(None)),
             "boolean" => Ok(Data::Boolean(None)),
             "datetime" => Ok(Data::DateTime(None)),
-            "string()" => Ok(Data::Array {
-                prototype: Box::new(Data::String(None)),
-                value: None,
-            }),
-            "integer()" => Ok(Data::Array {
-                prototype: Box::new(Data::Integer(None)),
-                value: None,
-            }),
-            "float()" => Ok(Data::Array {
-                prototype: Box::new(Data::Float(None)),
-                value: None,
-            }),
-            "boolean()" => Ok(Data::Array {
-                prototype: Box::new(Data::Boolean(None)),
-                value: None,
-            }),
-            "datetime()" => Ok(Data::Array {
-                prototype: Box::new(Data::DateTime(None)),
-                value: None,
-            }),
-            "signature()" => Ok(Data::Signature(None)),
+            "list" => Ok(Data::Array(None)),
+            "map" => Ok(Data::Map(None)),
             _ => Err(dismangler::SyntaxErrorKind::InvalidTerm),
         }
     }
 }
 
 impl Data {
+    pub fn prototype(&self) -> Option<Data> {
+        match self {
+            Data::Array(value) => value.as_ref().map(|vec| vec.first()).flatten().cloned(),
+            _ => None,
+        }
+    }
+    
+    pub fn is(&self, what_is_it: &Data) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(what_is_it)
+    }
+    
+    pub fn has_value(&self) -> bool {
+        match self {
+            Data::String(Some(_)) => true,
+            Data::Integer(Some(_)) => true,
+            Data::Float(Some(_)) => true,
+            Data::Boolean(Some(_)) => true,
+            Data::DateTime(Some(_)) => true,
+            Data::Signature(Some(_)) => true,
+            Data::Array(Some(_)) => true,
+            Data::Map(Some(_)) => true,
+            _ => false,
+        }
+    }
+
     /// Tries to cast the value to the type of the reference, returns None if it fails
     pub fn try_cast(reference: &Data, value: &Data) -> Option<Data> {
         match reference {
@@ -73,34 +123,8 @@ impl Data {
             Self::Signature(_) => value
                 .as_signature()
                 .map(|val| Self::Signature(Some(Box::new(val)))),
-            Self::Array {
-                prototype: to_prototype,
-                value: to_value,
-            } => {
-                if let Data::Array {
-                    prototype: from_prototype,
-                    value: from_value,
-                } = value
-                {
-                    if let Some(_) = Self::try_cast(to_prototype, from_prototype) {
-                        Some(Self::Array {
-                            prototype: to_prototype.clone(),
-                            value: from_value.clone().map(|vec| {
-                                Box::new(
-                                    vec.clone()
-                                       .iter()
-                                       .map(|bx| Self::try_cast(to_prototype, bx).unwrap())
-                                       .collect(),
-                                )
-                            }),
-                        })
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
+            Self::Array(to_value) => value.as_array().map(|val| Self::Array(Some(Box::new(val)))),
+            Self::Map(to_value) => value.as_map().map(|val| Self::Map(Some(Box::new(val)))),
         }
     }
 
@@ -112,7 +136,8 @@ impl Data {
             Data::Float(flt) => flt.map(|a| a.to_string()),
             Data::Boolean(bool) => bool.map(|a| a.to_string()),
             Data::DateTime(dtm) => dtm.map(|a| a.to_string()),
-            Data::Array { value, .. } => Some(format!("{:?}", value.as_ref().unwrap())),
+            Data::Array(value) => Some(format!("{:?}", value.as_ref().unwrap())),
+            Data::Map(value) => Some(format!("{:?}", value.as_ref().unwrap())),
             Data::Signature(signature) => {
                 signature.as_ref().map(|sig| sig.data.as_string()).flatten()
             }
@@ -127,7 +152,8 @@ impl Data {
             Data::Float(flt) => flt.map(|a| a != 0.0),
             Data::Boolean(bool) => bool.clone(),
             Data::DateTime(_) => None,
-            Data::Array {  .. } => None,
+            Data::Array(_) => None,
+            Data::Map(_) => None,
             Data::Signature(signature) => {
                 signature.as_ref().map(|sig| sig.data.as_bool()).flatten()
             }
@@ -142,7 +168,8 @@ impl Data {
             Data::Float(flt) => flt.map(|a| a as i64),
             Data::Boolean(bool) => bool.map(|a| if a { 1 } else { 0 }),
             Data::DateTime(dtm) => dtm.map(|a| a.timestamp_millis()),
-            Data::Array {  .. } => None,
+            Data::Array { .. } => None,
+            Data::Map { .. } => None,
             Data::Signature(signature) => signature.as_ref().map(|sig| sig.data.as_i64()).flatten(),
         }
     }
@@ -155,7 +182,8 @@ impl Data {
             Data::Float(flt) => flt.clone(),
             Data::Boolean(bool) => bool.map(|a| if a { 1.0 } else { 0.0 }),
             Data::DateTime(dtm) => dtm.map(|a| f64::from(a.timestamp_millis() as i32)),
-            Data::Array {  .. } => None,
+            Data::Array { .. } => None,
+            Data::Map { .. } => None,
             Data::Signature(signature) => signature.as_ref().map(|sig| sig.data.as_f64()).flatten(),
         }
     }
@@ -181,23 +209,12 @@ impl Data {
                         "%d.%m.%Y. %H:%M:%S",
                         "%Y.%m.%d. %H:%M",
                         "%d.%m.%Y. %H:%M",
-                        ];
+                    ];
                     let formats_date = vec![
-                        "%Y-%m-%d",
-                        "%m/%d/%Y",
-                        "%Y%m%d",
-                        "%m%d%Y",
-                        "%d-%m-%Y",
-                        "%d.%m.%Y",
-                        "%Y.%m.%d",
-                        "%Y/%m/%d"
-                        ];
-                    let formats_time = vec![
-                        "%H:%M:%S.%f",
-                        "%H:%M:%S.%fZ",
-                        "%H:%M:%S",
-                        "%H:%M"
-                        ];
+                        "%Y-%m-%d", "%m/%d/%Y", "%Y%m%d", "%m%d%Y", "%d-%m-%Y", "%d.%m.%Y",
+                        "%Y.%m.%d", "%Y/%m/%d",
+                    ];
+                    let formats_time = vec!["%H:%M:%S.%f", "%H:%M:%S.%fZ", "%H:%M:%S", "%H:%M"];
 
                     for format in formats_datetime {
                         let res = chrono::NaiveDateTime::parse_from_str(a.as_str(), format);
@@ -211,7 +228,12 @@ impl Data {
                     for format in formats_date {
                         let res = chrono::NaiveDate::parse_from_str(a.as_str(), format);
                         if let Ok(datetime) = res {
-                            return Some(datetime.and_time(chrono::NaiveTime::from_num_seconds_from_midnight_opt(0, 0).unwrap()));
+                            return Some(
+                                datetime.and_time(
+                                    chrono::NaiveTime::from_num_seconds_from_midnight_opt(0, 0)
+                                        .unwrap(),
+                                ),
+                            );
                         } else {
                             println!("{:?}", res);
                         }
@@ -220,7 +242,11 @@ impl Data {
                     for format in formats_time {
                         let res = chrono::NaiveTime::parse_from_str(a.as_str(), format);
                         if let Ok(datetime) = res {
-                            return Some(chrono::NaiveDate::from_ymd_opt(0, 0, 0).unwrap().and_time(datetime));
+                            return Some(
+                                chrono::NaiveDate::from_ymd_opt(0, 0, 0)
+                                    .unwrap()
+                                    .and_time(datetime),
+                            );
                         } else {
                             println!("{:?}", res);
                         }
@@ -237,7 +263,8 @@ impl Data {
                 .flatten(),
             Data::Boolean(bool) => None,
             Data::DateTime(dtm) => dtm.clone(),
-            Data::Array {  .. } => None,
+            Data::Array { .. } => None,
+            Data::Map { .. } => None,
             Data::Signature(signature) => signature
                 .as_ref()
                 .map(|sig| sig.data.as_date_time())
@@ -253,9 +280,37 @@ impl Data {
             None
         }
     }
+
+    pub fn as_array(&self) -> Option<Vec<Data>> {
+        if let Data::Array(array) = self {
+            array.as_ref().map(|bx| bx.as_ref().clone())
+        } else {
+            Some(vec![self.clone()])
+        }
+    }
+
+    pub fn as_map(&self) -> Option<BTreeMap<Data, Data>> {
+        if let Data::Map(map) = self {
+            map.as_ref().map(|bx| bx.as_ref().clone())
+        } else if let Data::Array(from_value) = self {
+            let vals = from_value
+                .as_ref()
+                .map(|bx| bx.as_ref().clone())
+                .unwrap_or_default();
+            Some(
+                vals.iter()
+                    .cloned()
+                    .enumerate()
+                    .map(|(k, v)| (Data::Integer(Some(k as i64)), v))
+                    .collect(),
+            )
+        } else {
+            None
+        }
+    }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
 pub struct Variable {
     pub name: String,
     pub data: Data,
