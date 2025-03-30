@@ -1232,8 +1232,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "serde-error",
+ "serde_cbor",
  "serde_json",
  "ureq",
+ "yesql_server",
 ]
 
 [[package]]
@@ -1251,7 +1253,6 @@ dependencies = [
  "serde",
  "serde-error",
  "serde_cbor",
- "serde_json",
  "url-escape",
 ]
 

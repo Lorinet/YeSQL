@@ -22,7 +22,7 @@ fn main() -> anyhow::Result<()> {
             query += input.as_str();
             query += "\n";
         };
-        let respo = ureq::post("http://localhost:1234/query").header("content-type", "text/plain").send(query).map(|mut respo| respo.body_mut().read_to_string())??;
-        println!("{}", respo);
+        let respo = ureq::post("http://localhost:1234/query").header("content-type", "text/plain").send(query).map(|mut respo| respo.body_mut().read_to_vec())??;
+        println!("{:#?}", serde_cbor::from_slice::<Result<yesql_server::database::data::Data, serde_error::Error>>(&respo)?);
     }
 }

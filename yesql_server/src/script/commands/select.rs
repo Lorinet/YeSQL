@@ -18,10 +18,10 @@ pub fn select(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
         }
         let db = db_lock.get_mut(dbname).unwrap();
         let result = db.select(tablename.as_str())?;
-        Ok(Data::Array(Some(Box::new(
+        Ok(Data::List(Some(Box::new(
             result
                 .iter()
-                .map(|row| Data::Array(Some(Box::new(row.iter().cloned().collect()))))
+                .map(|row| Data::List(Some(Box::new(row.iter().cloned().collect()))))
                 .collect(),
         ))))
     } else {

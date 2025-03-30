@@ -2,6 +2,7 @@ use crate::database::data::{Data, Variable};
 use anyhow::anyhow;
 use fancy_regex::Regex;
 use lazy_static::lazy_static;
+use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 use std::iter::Peekable;
 
@@ -35,7 +36,7 @@ pub enum Associativity {
 }
 
 /// Represents an operator in the context of a shell script
-#[derive(Debug, Copy, Clone)]
+#[derive(Serialize, Deserialize, Debug, Copy, Clone)]
 pub enum Operator {
     Set,
     Equals,
@@ -61,6 +62,16 @@ pub enum Operator {
     Yield,
     Stream,
     Associate,
+    Bind,
+    Apply,
+    Delegate,
+    Checkpoint,
+}
+
+impl PartialEq for Operator {
+    fn eq(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
 }
 
 impl TryFrom<&str> for Operator {
@@ -93,6 +104,10 @@ impl TryFrom<&str> for Operator {
             "," => Ok(Self::Yield),
             ">>=" => Ok(Self::Stream),
             ":" => Ok(Self::Associate),
+            "->" => Ok(Self::Bind),
+            "$" => Ok(Self::Apply),
+            "\\$" => Ok(Self::Delegate),
+            "/!\\" => Ok(Self::Checkpoint),
             _ => Err(SyntaxErrorKind::InvalidTerm),
         }
     }
@@ -101,9 +116,9 @@ impl TryFrom<&str> for Operator {
 impl Operator {
     pub fn precedence(&self) -> u8 {
         match &self {
-            Operator::Set => 11,
-            Operator::Associate => 12,
-            Operator::Stream => 13,
+            Operator::Set => 14,
+            Operator::Associate => 15,
+            Operator::Stream => 16,
             Operator::Equals => 5,
             Operator::NotEquals => 5,
             Operator::And => 9,
@@ -124,23 +139,30 @@ impl Operator {
             Operator::ShiftRight => 3,
             Operator::Not => 0,
             Operator::BitwiseNot => 0,
-            Operator::Yield => 14,
+            Operator::Yield => 18,
+            Operator::Bind => 13,
+            Operator::Apply => 12,
+            Operator::Delegate => 0,
+            Operator::Checkpoint => 11,
         }
     }
 
     pub fn associativity(&self) -> Associativity {
         match &self {
             Operator::Not => Associativity::Right,
+            Operator::Delegate => Associativity::Right,
             Operator::Set => Associativity::Right,
             Operator::Yield => Associativity::Right,
             Operator::Associate => Associativity::Right,
+            Operator::Bind => Associativity::Right,
+            Operator::Apply => Associativity::Right,
             _ => Associativity::Left,
         }
     }
 }
 
 /// Represents a keyword in shell script
-#[derive(Debug, Copy, Clone)]
+#[derive(Serialize, Deserialize, Debug, Copy, Clone)]
 pub enum Keyword {
     If,
     But,
@@ -148,6 +170,12 @@ pub enum Keyword {
     While,
     Every,
     Command,
+}
+
+impl PartialEq for Keyword {
+    fn eq(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
 }
 
 impl TryFrom<&str> for Keyword {
@@ -168,7 +196,7 @@ impl TryFrom<&str> for Keyword {
 }
 
 /// This recursive multiple variant data structure represents a tree, subtree or node of a shell script's logical composition, control flow and syntax
-#[derive(Debug, Clone)]
+#[derive(Serialize, Deserialize, PartialEq, Debug, Clone)]
 pub enum Term {
     /// Default, essentially no inherent functionality
     None,
@@ -255,11 +283,6 @@ pub enum Term {
     },
     Bracket {
         term: Box<Term>,
-        line: usize,
-    },
-    ProcedureCall {
-        name: String,
-        parameters: Box<Term>,
         line: usize,
     },
 }
@@ -364,15 +387,6 @@ impl Term {
             },
             Term::Bracket { term, line } => Term::Bracket {
                 term: Box::new(func(term.as_ref())),
-                line: *line,
-            },
-            Term::ProcedureCall {
-                name,
-                parameters,
-                line,
-            } => Term::ProcedureCall {
-                name: name.clone(),
-                parameters: Box::new(func(parameters.as_ref())),
                 line: *line,
             },
         }
@@ -553,64 +567,54 @@ fn dismangle_brackets(iter: &mut Peekable<impl Iterator<Item = char>>) -> anyhow
     let mut root_parenthesis = Group::Bracket(Vec::new());
     let mut current_item = String::new();
     let mut in_string = false;
-    let mut in_command = false;
     let mut escape = false;
     loop {
         let character = iter.next();
         if let Some(character) = character {
-            if !in_command {
-                let needs_unescape = escape;
-                if (character.is_whitespace() || character == ',' || character == ':') && !in_string {
-                    // process current item
-                    let new = current_item.trim().to_string();
-                    if !new.is_empty() {
-                        root_parenthesis.add(Group::Item(new));
-                    }
-                    if character == ',' || character == ':' {
-                        root_parenthesis.add(Group::Item(String::from(character)));
-                    }
-                    current_item = String::new();
-                } else if character == '(' {
-                    let new_par = dismangle_brackets(iter)?;
-                    root_parenthesis.add(new_par);
-                } else if character == ')' {
-                    let new = current_item.trim().to_string();
-                    if !new.is_empty() {
-                        root_parenthesis.add(Group::Item(new));
-                    }
-                    return Ok(root_parenthesis);
-                } else {
-                    if character == '"' {
-                        if !in_string {
-                            in_string = true;
-                        } else {
-                            if !escape {
-                                in_string = false;
-                            } else {
-                                escape = false;
-                            }
-                        }
-                    } else if character == '\\' && in_string && !escape {
-                        escape = true;
-                        continue;
-                    } else if character == '$' && !in_string {
-                        in_command = true;
-                    } else if (character == '!' || character == '~') && !in_string {
-                        if let Some(nextchar) = iter.peek() {
-                            if *nextchar != '=' {
-                                root_parenthesis.add(Group::Item(character.to_string()));
-                                continue;
-                            }
-                        }
-                    }
-                    if needs_unescape {
-                        escape = false;
-                    }
-                    current_item.push(character);
+            let needs_unescape = escape;
+            if (character.is_whitespace() || character == ',' || character == ':') && !in_string {
+                // process current item
+                let new = current_item.trim().to_string();
+                if !new.is_empty() {
+                    root_parenthesis.add(Group::Item(new));
                 }
+                if character == ',' || character == ':' {
+                    root_parenthesis.add(Group::Item(String::from(character)));
+                }
+                current_item = String::new();
+            } else if character == '(' {
+                let new_par = dismangle_brackets(iter)?;
+                root_parenthesis.add(new_par);
+            } else if character == ')' {
+                let new = current_item.trim().to_string();
+                if !new.is_empty() {
+                    root_parenthesis.add(Group::Item(new));
+                }
+                return Ok(root_parenthesis);
             } else {
-                if character == '$' {
-                    in_command = false;
+                if character == '"' {
+                    if !in_string {
+                        in_string = true;
+                    } else {
+                        if !escape {
+                            in_string = false;
+                        } else {
+                            escape = false;
+                        }
+                    }
+                } else if character == '\\' && in_string && !escape {
+                    escape = true;
+                    continue;
+                } else if (character == '!' || character == '~') && !in_string {
+                    if let Some(nextchar) = iter.peek() {
+                        if *nextchar != '=' && *nextchar != '\\' {
+                            root_parenthesis.add(Group::Item(character.to_string()));
+                            continue;
+                        }
+                    }
+                }
+                if needs_unescape {
+                    escape = false;
                 }
                 current_item.push(character);
             }
@@ -634,19 +638,18 @@ fn identify_items(group: &Group, line: usize) -> anyhow::Result<Term> {
         static ref STRING: Regex = Regex::new("\"((?:\\\\\\\"|[^\"])*)\"").unwrap();
         static ref VARIABLE: Regex = Regex::new("(?:\\s*([\\w\\d_]+)\\s*)").unwrap();
         static ref OPERATOR: Regex = Regex::new(
-            "(?:\\s*(:|>>=|==|=|&&|\\|\\||<<|>>|!=|<=|<|>=|>|\\+|\\-|\\*|\\/|%|&|\\||\\^|!|~|,)?\\s*)"
+            "(?:\\s*(\\/!\\\\|\\\\\\$|\\$|->|:|>>=|==|=|&&|\\|\\||<<|>>|!=|<=|<|>=|>|\\+|\\-|\\*|\\/|%|&|\\||\\^|!|~|,)?\\s*)"
         )
         .unwrap();
         static ref KEYWORD: Regex =
             Regex::new("(?:(?<![\\w_&%$])(if|but|otherwise|while|table|command)(?![\\w_&%$]))")
                 .unwrap();
         static ref DATATYPE: Regex = Regex::new(
-            "(?:(?<![\\w_&%$])(integer|float|boolean|string|datetime|list|map)\\??(?![\\w_&%$]))"
+            "(?:(?<![\\w_&%$])(integer|float|boolean|string|datetime|list|map|procedure)\\??(?![\\w_&%$]))"
         )
         .unwrap();
-        static ref BOOLEAN: Regex =
-            Regex::new("(?:(?<![\\w_&%$])(true|false)(?![\\w_&%$]))").unwrap();
-        static ref COMMAND: Regex = Regex::new("\\s*\\$([^$]*)\\$*\\s*").unwrap();
+        static ref LOGICAL: Regex =
+            Regex::new("(?:(?<![\\w_&%$])(yes|no)(?![\\w_&%$]))").unwrap();
     }
     match group {
         Group::Bracket(items) => {
@@ -669,28 +672,8 @@ fn identify_items(group: &Group, line: usize) -> anyhow::Result<Term> {
             let operator_match = OPERATOR.captures(item.as_str())?;
             let keyword_match = KEYWORD.captures(item.as_str())?;
             let datatype_match = DATATYPE.captures(item.as_str())?;
-            let boolean_match = BOOLEAN.captures(item.as_str())?;
-            let command_match = COMMAND.captures(item.as_str())?;
-            if let Some(command) = command_match {
-                let command = command[0].strip_prefix("$").unwrap().to_string();
-                let command = command
-                    .strip_suffix("$")
-                    .unwrap_or(command.as_str())
-                    .trim()
-                    .to_string();
-                let mut captured = false;
-                let command = if let Some(cmd) = command.strip_prefix("#") {
-                    captured = true;
-                    cmd.trim().to_string()
-                } else {
-                    command
-                };
-                Ok(Term::CommandLine {
-                    command,
-                    captured,
-                    line,
-                })
-            } else if let Some(keyword) = keyword_match {
+            let boolean_match = LOGICAL.captures(item.as_str())?;
+            if let Some(keyword) = keyword_match {
                 Ok(Term::Keyword {
                     keyword: Keyword::try_from(&keyword[0])
                         .map_err(|err| anyhow!(SyntaxError { kind: err, line }))?,
@@ -727,7 +710,7 @@ fn identify_items(group: &Group, line: usize) -> anyhow::Result<Term> {
                 })
             } else if let Some(boolean) = boolean_match {
                 Ok(Term::Value {
-                    value: Data::Boolean(Some(boolean[0].trim().parse::<bool>()?)),
+                    value: Data::Logical(Some(boolean[0].trim().parse::<bool>()?)),
                     line,
                 })
             } else if let Some(variable) = identifier_match {
@@ -751,7 +734,7 @@ fn identify_items(group: &Group, line: usize) -> anyhow::Result<Term> {
     }
 }
 
-fn unbracket_term(term: &Term) -> Term {
+pub fn unbracket_term(term: &Term) -> Term {
     let mut inner = term;
     while let Term::Bracket { term, .. } = inner {
         inner = term.as_ref();
@@ -771,12 +754,33 @@ fn substitute_terms(term: &Term) -> anyhow::Result<Term> {
         let new_term = substitute_terms(term.as_ref())?;
         match &unbracket_term(&new_term) {
             Term::Operator { operator, line } => match operator {
-                Operator::Not | Operator::BitwiseNot => {
-                    output = Ok(Term::SingleOperatorExpression {
-                        operator: *operator,
-                        term: Box::new(substitute_terms(next)?),
-                        line: *line,
-                    })
+                Operator::Not | Operator::BitwiseNot | Operator::Delegate => {
+                    match substitute_terms(next)? {
+                        Term::DoubleOperatorExpression {
+                            operator: sub_op,
+                            left: sub_left,
+                            right: sub_right,
+                            line: sub_line,
+                        } => {
+                            output = Ok(Term::DoubleOperatorExpression {
+                                operator: sub_op,
+                                left: Some(Box::new(Term::SingleOperatorExpression {
+                                    operator: *operator,
+                                    term: sub_left.unwrap(),
+                                    line: *line,
+                                })),
+                                right: sub_right,
+                                line: sub_line,
+                            })
+                        }
+                        new_next => {
+                            output = Ok(Term::SingleOperatorExpression {
+                                operator: *operator,
+                                term: Box::new(new_next),
+                                line: *line,
+                            })
+                        }
+                    }
                 }
                 _ => {
                     output = Ok(Term::DoubleOperatorExpression {
@@ -950,9 +954,10 @@ fn substitute_terms(term: &Term) -> anyhow::Result<Term> {
                     let new_next = substitute_terms(next)?;
                     let call_or_not = match &new_next {
                         Term::Identifier { .. } | Term::Value { .. } | Term::Bracket { .. } => {
-                            Some(Term::ProcedureCall {
-                                name: procedure_name.clone(),
-                                parameters: Box::new(new_next),
+                            Some(Term::DoubleOperatorExpression {
+                                operator: Operator::Apply,
+                                left: Some(Box::new(new_term_unbracket.clone())),
+                                right: Box::new(new_next),
                                 line: *line,
                             })
                         }
@@ -967,9 +972,10 @@ fn substitute_terms(term: &Term) -> anyhow::Result<Term> {
                                 Term::Identifier { .. }
                                 | Term::Value { .. }
                                 | Term::Bracket { .. } => Term::DoubleOperatorExpression {
-                                    left: Some(Box::new(Term::ProcedureCall {
-                                        name: procedure_name.clone(),
-                                        parameters: Box::new(op_left),
+                                    left: Some(Box::new(Term::DoubleOperatorExpression {
+                                        operator: Operator::Apply,
+                                        left: Some(Box::new(new_term_unbracket.clone())),
+                                        right: Box::new(op_left),
                                         line: *line,
                                     })),
                                     operator: operator.clone(),

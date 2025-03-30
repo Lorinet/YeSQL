@@ -56,7 +56,7 @@ impl Database {
     }
 
     pub fn load(path: &Path) -> anyhow::Result<Database> {
-        let mut db = serde_json::from_slice::<Database>(&fs::read(
+        let mut db = serde_cbor::from_slice::<Database>(&fs::read(
             &path
                 .join(&path.file_name().ok_or(anyhow!("Database not found"))?)
                 .with_added_extension("ysd"),
@@ -77,7 +77,7 @@ impl Database {
             .join(self.name.clone())
             .join(self.name.to_string() + ".ysd");
         let buffer = fs::read(&file)?;
-        *self = serde_json::from_slice(&buffer)?;
+        *self = serde_cbor::from_slice(&buffer)?;
         Ok(())
     }
 
@@ -85,7 +85,7 @@ impl Database {
         let file = DATA_FOLDER
             .join(self.name.clone())
             .join(self.name.to_string() + ".ysd");
-        fs::write(&file, serde_json::to_vec(&self)?)?;
+        fs::write(&file, serde_cbor::to_vec(&self)?)?;
         Ok(())
     }
     

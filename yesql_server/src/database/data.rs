@@ -15,15 +15,17 @@ pub enum Data {
     #[serde(rename = "\u{0003}")]
     Float(Option<f64>),
     #[serde(rename = "\u{0004}")]
-    Boolean(Option<bool>),
+    Logical(Option<bool>),
     #[serde(rename = "\u{0005}")]
     DateTime(Option<NaiveDateTime>),
     #[serde(rename = "\u{0006}")]
     Signature(Option<Box<Variable>>),
     #[serde(rename = "\u{0007}")]
-    Array(Option<Box<Vec<Data>>>),
+    List(Option<Box<Vec<Data>>>),
     #[serde(rename = "\u{0008}")]
     Map(Option<Box<BTreeMap<Data, Data>>>),
+    #[serde(rename = "\u{0009}")]
+    Procedure(Option<Box<Procedure>>),
 }
 
 impl Eq for Data {}
@@ -34,11 +36,12 @@ impl PartialEq for Data {
             Data::String(a) => a.clone() == other.as_string(),
             Data::Integer(a) => a.clone() == other.as_i64(),
             Data::Float(a) => a.clone() == other.as_f64(),
-            Data::Boolean(a) => a.clone() == other.as_bool(),
+            Data::Logical(a) => a.clone() == other.as_bool(),
             Data::DateTime(a) => a.clone() == other.as_date_time(),
             Data::Signature(a) => a.clone().map(|bx| bx.as_ref().clone()) == other.as_signature(),
-            Data::Array(a) => a.clone().map(|bx| bx.as_ref().clone()) == other.as_array(),
+            Data::List(a) => a.clone().map(|bx| bx.as_ref().clone()) == other.as_array(),
             Data::Map(a) => a.clone().map(|bx| bx.as_ref().clone()) == other.as_map(),
+            Data::Procedure(a) => a.clone().map(|bx| bx.as_ref().clone()) == other.as_procedure(),
         }
     }
 }
@@ -49,11 +52,15 @@ impl PartialOrd for Data {
             Data::String(a) => a.clone().partial_cmp(&other.as_string()),
             Data::Integer(a) => a.clone().partial_cmp(&other.as_i64()),
             Data::Float(a) => a.clone().partial_cmp(&other.as_f64()),
-            Data::Boolean(a) => a.clone().partial_cmp(&other.as_bool()),
+            Data::Logical(a) => a.clone().partial_cmp(&other.as_bool()),
             Data::DateTime(a) => a.clone().partial_cmp(&other.as_date_time()),
             Data::Signature(a) => None,
-            Data::Array(a) => a.clone().map(|bx| bx.as_ref().clone()).partial_cmp(&other.as_array()),
+            Data::List(a) => a
+                .clone()
+                .map(|bx| bx.as_ref().clone())
+                .partial_cmp(&other.as_array()),
             Data::Map(a) => None,
+            Data::Procedure(a) => None,
         }
     }
 }
@@ -77,10 +84,11 @@ impl TryFrom<&str> for Data {
             "string" => Ok(Data::String(None)),
             "integer" => Ok(Data::Integer(None)),
             "float" => Ok(Data::Float(None)),
-            "boolean" => Ok(Data::Boolean(None)),
+            "boolean" => Ok(Data::Logical(None)),
             "datetime" => Ok(Data::DateTime(None)),
-            "list" => Ok(Data::Array(None)),
+            "list" => Ok(Data::List(None)),
             "map" => Ok(Data::Map(None)),
+            "procedure" => Ok(Data::Procedure(None)),
             _ => Err(dismangler::SyntaxErrorKind::InvalidTerm),
         }
     }
@@ -89,24 +97,24 @@ impl TryFrom<&str> for Data {
 impl Data {
     pub fn prototype(&self) -> Option<Data> {
         match self {
-            Data::Array(value) => value.as_ref().map(|vec| vec.first()).flatten().cloned(),
+            Data::List(value) => value.as_ref().map(|vec| vec.first()).flatten().cloned(),
             _ => None,
         }
     }
-    
+
     pub fn is(&self, what_is_it: &Data) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(what_is_it)
     }
-    
+
     pub fn has_value(&self) -> bool {
         match self {
             Data::String(Some(_)) => true,
             Data::Integer(Some(_)) => true,
             Data::Float(Some(_)) => true,
-            Data::Boolean(Some(_)) => true,
+            Data::Logical(Some(_)) => true,
             Data::DateTime(Some(_)) => true,
             Data::Signature(Some(_)) => true,
-            Data::Array(Some(_)) => true,
+            Data::List(Some(_)) => true,
             Data::Map(Some(_)) => true,
             _ => false,
         }
@@ -118,13 +126,14 @@ impl Data {
             Self::String(_) => Some(Self::String(value.as_string())),
             Self::Integer(_) => value.as_i64().map(|val| Self::Integer(Some(val))),
             Self::Float(_) => value.as_f64().map(|val| Self::Float(Some(val))),
-            Self::Boolean(_) => value.as_bool().map(|val| Self::Boolean(Some(val))),
+            Self::Logical(_) => value.as_bool().map(|val| Self::Logical(Some(val))),
             Self::DateTime(_) => value.as_date_time().map(|val| Self::DateTime(Some(val))),
             Self::Signature(_) => value
                 .as_signature()
                 .map(|val| Self::Signature(Some(Box::new(val)))),
-            Self::Array(to_value) => value.as_array().map(|val| Self::Array(Some(Box::new(val)))),
+            Self::List(to_value) => value.as_array().map(|val| Self::List(Some(Box::new(val)))),
             Self::Map(to_value) => value.as_map().map(|val| Self::Map(Some(Box::new(val)))),
+            Data::Procedure(procedure) => value.as_procedure().map(|val| Self::Procedure(Some(Box::new(val)))),
         }
     }
 
@@ -134,29 +143,38 @@ impl Data {
             Data::String(str) => str.clone(),
             Data::Integer(int) => int.map(|a| a.to_string()),
             Data::Float(flt) => flt.map(|a| a.to_string()),
-            Data::Boolean(bool) => bool.map(|a| a.to_string()),
+            Data::Logical(bool) => bool.map(|a| a.to_string()),
             Data::DateTime(dtm) => dtm.map(|a| a.to_string()),
-            Data::Array(value) => Some(format!("{:?}", value.as_ref().unwrap())),
+            Data::List(value) => Some(format!("{:?}", value.as_ref().unwrap())),
             Data::Map(value) => Some(format!("{:?}", value.as_ref().unwrap())),
             Data::Signature(signature) => {
                 signature.as_ref().map(|sig| sig.data.as_string()).flatten()
             }
+            Data::Procedure(procedure) => None,
         }
     }
 
     /// Tries to cast value to bool, returns None if fails
     pub fn as_bool(&self) -> Option<bool> {
         match self {
-            Data::String(str) => str.clone().map(|a| a.parse::<bool>().ok()).flatten(),
+            Data::String(str) => str
+                .clone()
+                .map(|a| match a.trim().to_lowercase().as_str() {
+                    "yes" => Some(true),
+                    "no" => Some(false),
+                    _ => None,
+                })
+                .flatten(),
             Data::Integer(int) => int.map(|a| a != 0),
             Data::Float(flt) => flt.map(|a| a != 0.0),
-            Data::Boolean(bool) => bool.clone(),
+            Data::Logical(bool) => bool.clone(),
             Data::DateTime(_) => None,
-            Data::Array(_) => None,
+            Data::List(_) => None,
             Data::Map(_) => None,
             Data::Signature(signature) => {
                 signature.as_ref().map(|sig| sig.data.as_bool()).flatten()
             }
+            Data::Procedure(procedure) => None,
         }
     }
 
@@ -166,11 +184,12 @@ impl Data {
             Data::String(str) => str.clone().map(|a| a.parse::<i64>().ok()).flatten(),
             Data::Integer(int) => int.clone(),
             Data::Float(flt) => flt.map(|a| a as i64),
-            Data::Boolean(bool) => bool.map(|a| if a { 1 } else { 0 }),
+            Data::Logical(bool) => bool.map(|a| if a { 1 } else { 0 }),
             Data::DateTime(dtm) => dtm.map(|a| a.timestamp_millis()),
-            Data::Array { .. } => None,
+            Data::List { .. } => None,
             Data::Map { .. } => None,
             Data::Signature(signature) => signature.as_ref().map(|sig| sig.data.as_i64()).flatten(),
+            Data::Procedure(procedure) => None,
         }
     }
 
@@ -180,11 +199,12 @@ impl Data {
             Data::String(str) => str.clone().map(|a| a.parse::<f64>().ok()).flatten(),
             Data::Integer(int) => int.map(|a| f64::from(a as i32)),
             Data::Float(flt) => flt.clone(),
-            Data::Boolean(bool) => bool.map(|a| if a { 1.0 } else { 0.0 }),
+            Data::Logical(bool) => bool.map(|a| if a { 1.0 } else { 0.0 }),
             Data::DateTime(dtm) => dtm.map(|a| f64::from(a.timestamp_millis() as i32)),
-            Data::Array { .. } => None,
+            Data::List { .. } => None,
             Data::Map { .. } => None,
             Data::Signature(signature) => signature.as_ref().map(|sig| sig.data.as_f64()).flatten(),
+            Data::Procedure(procedure) => None,
         }
     }
 
@@ -261,14 +281,15 @@ impl Data {
             Data::Float(flt) => flt
                 .map(|a| DateTime::from_timestamp_millis(a as i64).map(|dt| dt.naive_local()))
                 .flatten(),
-            Data::Boolean(bool) => None,
+            Data::Logical(bool) => None,
             Data::DateTime(dtm) => dtm.clone(),
-            Data::Array { .. } => None,
+            Data::List { .. } => None,
             Data::Map { .. } => None,
             Data::Signature(signature) => signature
                 .as_ref()
                 .map(|sig| sig.data.as_date_time())
                 .flatten(),
+            Data::Procedure(procedure) => None,
         }
     }
 
@@ -282,7 +303,7 @@ impl Data {
     }
 
     pub fn as_array(&self) -> Option<Vec<Data>> {
-        if let Data::Array(array) = self {
+        if let Data::List(array) = self {
             array.as_ref().map(|bx| bx.as_ref().clone())
         } else {
             Some(vec![self.clone()])
@@ -292,7 +313,7 @@ impl Data {
     pub fn as_map(&self) -> Option<BTreeMap<Data, Data>> {
         if let Data::Map(map) = self {
             map.as_ref().map(|bx| bx.as_ref().clone())
-        } else if let Data::Array(from_value) = self {
+        } else if let Data::List(from_value) = self {
             let vals = from_value
                 .as_ref()
                 .map(|bx| bx.as_ref().clone())
@@ -308,6 +329,14 @@ impl Data {
             None
         }
     }
+    
+    pub fn as_procedure(&self) -> Option<Procedure> {
+        if let Data::Procedure(procedure) = self {
+            procedure.as_ref().map(|bx| bx.as_ref().clone())
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
@@ -315,4 +344,13 @@ pub struct Variable {
     pub name: String,
     pub data: Data,
     pub nullable: bool,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
+pub enum Procedure {
+    Code {
+        signature: Vec<Variable>,
+        term: dismangler::Term,
+    },
+    Internal(String)
 }

@@ -17,7 +17,7 @@ pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
     drop(context_lock);
     let table_name = args[0].as_string().unwrap();
     let signatures = match &args[1] {
-        Data::Array(value) => {
+        Data::List(value) => {
             if let Some(Data::Signature(Some(_))) = &args[1].prototype() {
                 value
                     .as_ref()
@@ -95,7 +95,7 @@ pub fn get_tables(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow:
         } else {
             return Err(anyhow!("Database {} does not exist", dbname));
         }
-        Ok(Data::Array(Some(Box::new(
+        Ok(Data::List(Some(Box::new(
             tables
                 .iter()
                 .map(|tab| Data::String(Some(tab.name.clone())))
@@ -121,7 +121,7 @@ pub fn inspect_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyh
         } else {
             return Err(anyhow!("Database {} does not exist", dbname));
         }
-        Ok(Data::Array(Some(Box::new(
+        Ok(Data::List(Some(Box::new(
             table
                 .columns
                 .iter()

@@ -1,8 +1,8 @@
-use crate::database::data::{Data, Variable};
+use crate::database::data::{Data, Procedure, Variable};
 use crate::script;
-use crate::script::commands;
 use crate::script::commands::*;
 use crate::script::dismangler::{dismangle_script, Operator, Term};
+use crate::script::{commands, dismangler};
 use anyhow::anyhow;
 use fancy_regex::{Captures, Regex};
 use lazy_static::lazy_static;
@@ -66,7 +66,6 @@ enum ProgramType {
 pub struct ProgramContext {
     parent_context: Option<Arc<Mutex<ProgramContext>>>,
     command: ProgramType,
-    subcommands: BTreeMap<String, Arc<Mutex<ProgramContext>>>,
     pub(crate) variables: BTreeMap<String, Variable>,
     active_database: Option<String>,
 }
@@ -77,7 +76,6 @@ impl Default for ProgramContext {
         ProgramContext {
             parent_context: None,
             command: ProgramType::None,
-            subcommands: BTreeMap::default(),
             variables: BTreeMap::default(),
             active_database: None,
         }
@@ -86,15 +84,15 @@ impl Default for ProgramContext {
 
 impl ProgramContext {
     /// Creates a shell program context from a script code tree
-    pub fn from_dismangled_script(
+    pub fn from_procedure(
         context: Option<Arc<Mutex<ProgramContext>>>,
+        args: Option<BTreeMap<String, Variable>>,
         script: Term,
     ) -> Arc<Mutex<ProgramContext>> {
         Arc::new(Mutex::new(ProgramContext {
             parent_context: context,
             command: ProgramType::Script(script),
-            subcommands: BTreeMap::default(),
-            variables: BTreeMap::default(),
+            variables: args.unwrap_or_default(),
             active_database: None,
         }))
     }
@@ -111,7 +109,6 @@ impl ProgramContext {
                 name: name.to_string(),
                 procedure,
             },
-            subcommands: BTreeMap::default(),
             variables: BTreeMap::default(),
             active_database: None,
         }
@@ -157,107 +154,120 @@ impl ProgramContext {
         }
     }
 
-    pub fn get_subcommand(
-        context: Arc<Mutex<ProgramContext>>,
-        name: &str,
-        line: usize,
-    ) -> anyhow::Result<Arc<Mutex<ProgramContext>>> {
-        let mut context_lock = context.lock().unwrap();
-        if context_lock.subcommands.contains_key(name) {
-            Ok((*context_lock.subcommands.get_mut(name).unwrap()).clone())
-        } else if let Some(parent_context) = &context_lock.parent_context {
-            Self::get_subcommand(parent_context.clone(), name, line)
-        } else {
-            Err(anyhow!(RuntimeError {
-                kind: RuntimeErrorKind::InvalidVariable,
-                line
-            }))
-        }
-    }
-
     /// Evaluates the shell program contained within the context
-    pub fn evaluate(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    pub fn evaluate(context: Arc<Mutex<ProgramContext>>) -> anyhow::Result<Data> {
         let context_lock = context.lock().unwrap();
         let cmd = context_lock.command.clone();
         drop(context_lock);
         match cmd {
-            ProgramType::None => Ok(Data::Integer(Some(1))),
-            ProgramType::Internal { .. } => Ok(Data::Integer(Some(1))),
-            ProgramType::Script(term) => Self::evaluate_term(context.clone(), &term, args),
+            ProgramType::None => panic!("Not a script"),
+            ProgramType::Internal { .. } => panic!("Not a script"),
+            ProgramType::Script(term) => Self::evaluate_term(context.clone(), &term),
         }
     }
 
     /// Evaluates a shell script code tree recursively
-    fn evaluate_term(
-        context: Arc<Mutex<ProgramContext>>,
-        term: &Term,
-        args: &[Data],
-    ) -> anyhow::Result<Data> {
-        //println!("EVAL: {:#?}\n", term);
+    fn evaluate_term(context: Arc<Mutex<ProgramContext>>, term: &Term) -> anyhow::Result<Data> {
         match term {
-            Term::Bracket { term, line } => Self::evaluate_term(context.clone(), &term, args),
+            Term::Bracket { term, line } => Self::evaluate_term(context.clone(), &term),
             Term::Chain { term, next } => {
-                Self::evaluate_term(context.clone(), term.as_ref(), args)?;
-                Self::evaluate_term(context.clone(), next.as_ref(), args)
+                Self::evaluate_term(context.clone(), term.as_ref())?;
+                Self::evaluate_term(context.clone(), next.as_ref())
             }
             Term::Identifier { name, line } => {
                 let var = Self::get_var(context.clone(), name.as_str(), *line);
-                if var.is_ok() {
-                    var
+                let val = if var.is_ok() {
+                    var?
+                } else if let Some(_) = Self::get_internal_procedure(name.as_str()) {
+                    Data::Procedure(Some(Box::new(Procedure::Internal(name.clone()))))
                 } else {
-                    Self::run_command(context.clone(), name.as_str(), &[], *line)
+                    return Err(anyhow!("Invalid variable or procedure {name}"));
+                };
+                if let Data::Procedure(_) = &val {
+                    Self::evaluate_term(
+                        context.clone(),
+                        &Term::DoubleOperatorExpression {
+                            operator: Operator::Apply,
+                            left: Some(Box::new(Term::Value {
+                                value: val,
+                                line: *line,
+                            })),
+                            right: Box::new(Term::None),
+                            line: *line,
+                        },
+                    )
+                } else {
+                    Ok(val)
                 }
             }
             Term::SingleOperatorExpression {
                 operator,
                 term,
                 line,
-            } => {
-                let val = Self::evaluate_term(context.clone(), term.as_ref(), args)?;
-                match operator {
-                    Operator::Subtract => {
-                        if let Data::Integer(Some(int)) = val {
-                            Ok(Data::Integer(Some(-int)))
-                        } else if let Data::Float(Some(flt)) = val {
-                            Ok(Data::Float(Some(-flt)))
-                        } else {
-                            Err(anyhow!(RuntimeError {
-                                kind: RuntimeErrorKind::InvalidType,
-                                line: *line,
-                            }))
+            } => match operator {
+                Operator::Delegate => {
+                    let val = match dismangler::unbracket_term(term.as_ref()) {
+                        Term::Identifier { name, line } => {
+                            let var = Self::get_var(context.clone(), name.as_str(), line);
+                            if var.is_ok() {
+                                var?
+                            } else if let Some(_) = Self::get_internal_procedure(name.as_str()) {
+                                Data::Procedure(Some(Box::new(Procedure::Internal(name.clone()))))
+                            } else {
+                                return Err(anyhow!("Invalid variable or procedure {name}"));
+                            }
                         }
-                    }
-                    Operator::Not => match val {
-                        Data::Integer(Some(int)) => match int {
-                            0 => Ok(Data::Integer(Some(1))),
-                            1 => Ok(Data::Integer(Some(0))),
+                        other => Self::evaluate_term(context.clone(), &other)?,
+                    };
+                    Ok(val)
+                }
+                operator => {
+                    let val = Self::evaluate_term(context.clone(), term.as_ref())?;
+                    match operator {
+                        Operator::Subtract => {
+                            if let Data::Integer(Some(int)) = val {
+                                Ok(Data::Integer(Some(-int)))
+                            } else if let Data::Float(Some(flt)) = val {
+                                Ok(Data::Float(Some(-flt)))
+                            } else {
+                                Err(anyhow!(RuntimeError {
+                                    kind: RuntimeErrorKind::InvalidType,
+                                    line: *line,
+                                }))
+                            }
+                        }
+                        Operator::Not => match val {
+                            Data::Integer(Some(int)) => match int {
+                                0 => Ok(Data::Integer(Some(1))),
+                                1 => Ok(Data::Integer(Some(0))),
+                                _ => Err(anyhow!(RuntimeError {
+                                    kind: RuntimeErrorKind::InvalidData,
+                                    line: *line,
+                                })),
+                            },
+                            Data::Logical(Some(bool)) => Ok(Data::Logical(Some(!bool))),
                             _ => Err(anyhow!(RuntimeError {
-                                kind: RuntimeErrorKind::InvalidData,
+                                kind: RuntimeErrorKind::InvalidType,
                                 line: *line,
                             })),
                         },
-                        Data::Boolean(Some(bool)) => Ok(Data::Boolean(Some(!bool))),
+                        Operator::BitwiseNot => {
+                            if let Data::Integer(Some(int)) = val {
+                                Ok(Data::Integer(Some(!int)))
+                            } else {
+                                Err(anyhow!(RuntimeError {
+                                    kind: RuntimeErrorKind::InvalidType,
+                                    line: *line,
+                                }))
+                            }
+                        }
                         _ => Err(anyhow!(RuntimeError {
-                            kind: RuntimeErrorKind::InvalidType,
+                            kind: RuntimeErrorKind::InvalidOperator,
                             line: *line,
                         })),
-                    },
-                    Operator::BitwiseNot => {
-                        if let Data::Integer(Some(int)) = val {
-                            Ok(Data::Integer(Some(!int)))
-                        } else {
-                            Err(anyhow!(RuntimeError {
-                                kind: RuntimeErrorKind::InvalidType,
-                                line: *line,
-                            }))
-                        }
                     }
-                    _ => Err(anyhow!(RuntimeError {
-                        kind: RuntimeErrorKind::InvalidOperator,
-                        line: *line,
-                    })),
                 }
-            }
+            },
             Term::DoubleOperatorExpression {
                 operator,
                 left,
@@ -269,10 +279,10 @@ impl ProgramContext {
                         Term::Identifier { name, .. } => vec![name.to_string()],
                         _ => {
                             let left_eval =
-                                Self::evaluate_term(context.clone(), left.as_ref().unwrap(), args)?;
+                                Self::evaluate_term(context.clone(), left.as_ref().unwrap())?;
                             match &left_eval {
                                 Data::Signature(Some(variable)) => vec![variable.name.clone()],
-                                Data::Array(value) => {
+                                Data::List(value) => {
                                     if let Some(Data::Signature(_)) = left_eval.prototype().as_ref()
                                     {
                                         value
@@ -301,9 +311,9 @@ impl ProgramContext {
                             }
                         }
                     };
-                    let val = Self::evaluate_term(context.clone(), right.as_ref(), args)?;
+                    let val = Self::evaluate_term(context.clone(), right.as_ref())?;
                     let mut val = match &val {
-                        Data::Array (value)=> value
+                        Data::List(value) => value
                             .as_ref()
                             .unwrap_or(&Box::new(vec![]))
                             .iter()
@@ -313,9 +323,7 @@ impl ProgramContext {
                     };
                     if names.len() == 1 && val.len() > 1 {
                         // assigning to a single list
-                        val = vec![Data::Array (
-                             Some(Box::new(val)),
-                        )];
+                        val = vec![Data::List(Some(Box::new(val)))];
                     } else if val.len() != names.len() {
                         return Err(anyhow!("Tuple length does not match"));
                     }
@@ -334,70 +342,89 @@ impl ProgramContext {
                     if val.len() == 1 {
                         Ok(val[0].clone())
                     } else {
-                        Ok(Data::Array (
+                        Ok(Data::List(
                             //prototype: Box::new(val[0].clone()),
                             Some(Box::new(val.into_iter().collect())),
                         ))
                     }
                 }
                 Operator::Stream => {
-                    let left = Self::evaluate_term(context.clone(), left.as_ref().unwrap(), args)?;
-                    let proc_call = match right.as_ref() {
-                        Term::ProcedureCall {
-                            name,
-                            parameters,
+                    let left_eval = Self::evaluate_term(context.clone(), left.as_ref().unwrap())?;
+                    let unbracket_right = dismangler::unbracket_term(right.as_ref());
+                    let (procedure, params) = match &unbracket_right {
+                        Term::DoubleOperatorExpression {
+                            operator: Operator::Apply,
+                            left: proc,
+                            right: parameters,
                             line,
-                        } => {
-                            let mut newargs = match Self::evaluate_term(
-                                context.clone(),
-                                parameters.as_ref(),
-                                args,
-                            )? {
-                                Data::Array (
-                                     Some(value),
-                                ) => value,
+                        } => (
+                            proc.as_ref().unwrap().as_ref().clone(),
+                            Some(parameters.as_ref().clone()),
+                        ),
+                        proc => (proc.clone(), None),
+                    };
+                    let mut newargs = match params {
+                        Some(parameters) => {
+                            match Self::evaluate_term(context.clone(), &parameters)? {
+                                Data::List(Some(value)) => value,
                                 other => Box::new(vec![other.clone()]),
-                            };
-                            newargs.insert(0, left);
-                            Term::ProcedureCall {
-                                name: name.clone(),
-                                parameters: Box::new(Term::Value {
-                                    value: Data::Array (
-                                         Some(newargs)
-                                    ),
-                                    line: *line,
-                                }),
-                                line: *line,
                             }
                         }
-                        Term::Identifier { name, line } => Term::ProcedureCall {
-                            name: name.clone(),
-                            parameters: Box::new(Term::Value {
-                                value: Data::Array (
-                                   Some(Box::new(vec![left.clone()])),
-                                ),
-                                line: *line,
-                            }),
-                            line: *line,
-                        },
-                        _ => return Err(anyhow!("Invalid term")),
+                        None => Box::new(vec![]),
                     };
-                    Self::evaluate_term(context.clone(), &proc_call, args)
+                    newargs.insert(0, left_eval);
+                    let proc_call = Term::DoubleOperatorExpression {
+                        operator: Operator::Apply,
+                        left: Some(Box::new(procedure)),
+                        right: Box::new(Term::Value {
+                            value: Data::List(Some(newargs)),
+                            line: *line,
+                        }),
+                        line: *line,
+                    };
+                    Self::evaluate_term(context.clone(), &proc_call)
                 }
-
+                Operator::Bind => {
+                    let params = match left.as_ref().unwrap().as_ref() {
+                        Term::None => vec![],
+                        left => match Self::evaluate_term(context.clone(), left)? {
+                            Data::List(Some(signature)) => {
+                                let mut v = vec![];
+                                for item in signature.iter() {
+                                    if let Data::Signature(Some(sig)) = item {
+                                        v.push(sig.as_ref().clone());
+                                    } else {
+                                        return Err(anyhow!(
+                                            "Procedures expect parameter signatures"
+                                        ));
+                                    }
+                                }
+                                v
+                            }
+                            Data::Signature(signature) => vec![signature
+                                .map(|bx| bx.as_ref().clone())
+                                .ok_or(anyhow!("Procedures expect parameter signatures"))?],
+                            _ => return Err(anyhow!("Procedures expect parameter signatures")),
+                        },
+                    };
+                    let body = right.as_ref().clone();
+                    Ok(Data::Procedure(Some(Box::new(Procedure::Code {
+                        signature: params,
+                        term: body,
+                    }))))
+                }
                 Operator::Yield => {
                     let right_is_undecomposable = if let Term::Bracket { .. } = right.as_ref() {
                         true
                     } else {
                         false
                     };
-                    let left_eval =
-                        Self::evaluate_term(context.clone(), left.as_ref().unwrap(), args)?;
-                    let right_eval = Self::evaluate_term(context.clone(), right.as_ref(), args)?;
+                    let left_eval = Self::evaluate_term(context.clone(), left.as_ref().unwrap())?;
+                    let right_eval = Self::evaluate_term(context.clone(), right.as_ref())?;
                     match (left_eval, right_eval, right_is_undecomposable) {
                         (Data::Map(left_map), Data::Map(right_map), false) => {
                             let mut map = right_map.unwrap_or_default();
-                            for (k, v) in  left_map.unwrap_or_default().into_iter() {
+                            for (k, v) in left_map.unwrap_or_default().into_iter() {
                                 map.insert(k, v);
                             }
                             Ok(Data::Map(Some(map)))
@@ -407,64 +434,127 @@ impl ProgramContext {
                                 Box::new(vec![left_eval, right_eval])
                             } else {
                                 match right_eval {
-                                    Data::Array(value) => {
+                                    Data::List(value) => {
                                         let mut v = value.unwrap_or_default();
                                         v.insert(0, left_eval);
                                         v
                                     }
-                                    _ => {
-                                        Box::new(vec![left_eval, right_eval])
-                                    }
+                                    _ => Box::new(vec![left_eval, right_eval]),
                                 }
                             };
-                            Ok(Data::Array(
-                                Some(res_vec)
-                            ))
+                            Ok(Data::List(Some(res_vec)))
                         }
                     }
                 }
+                Operator::Apply => {
+                    let params = match right.as_ref() {
+                        Term::None => vec![],
+                        _ => match Self::evaluate_term(context.clone(), right.as_ref())? {
+                            Data::List(value) => value
+                                .map(|val| val.iter().cloned().collect::<Vec<Data>>())
+                                .unwrap_or_default(),
+                            data => vec![data],
+                        },
+                    };
+                    match Self::evaluate_term(
+                        context.clone(),
+                        &Term::SingleOperatorExpression {
+                            operator: Operator::Delegate,
+                            term: left
+                                .as_ref()
+                                .ok_or(anyhow!("No procedure to apply"))?
+                                .clone(),
+                            line: *line,
+                        },
+                    )? {
+                        Data::Procedure(Some(procedure)) => match procedure.as_ref() {
+                            Procedure::Code { signature, term } => {
+                                let signature = signature.clone();
+                                let code_tree = term.clone();
+                                let mut argmap = BTreeMap::new();
+                                if params.len() != signature.len() {
+                                    return Err(anyhow!(
+                                        "Procedure call parameter list length mismatch"
+                                    ));
+                                }
+                                for i in 0..params.len() {
+                                    if signature[i].data.is(&params[i]) {
+                                        argmap.insert(
+                                            signature[i].name.clone(),
+                                            Variable {
+                                                name: signature[i].name.clone(),
+                                                data: params[i].clone(),
+                                                nullable: signature[i].nullable,
+                                            },
+                                        );
+                                    } else {
+                                        return Err(anyhow!(
+                                            "Procedure call expected {:?} but got {:?}",
+                                            signature[i].data,
+                                            params[i]
+                                        ));
+                                    }
+                                }
+                                let new_context = ProgramContext::from_procedure(
+                                    Some(context.clone()),
+                                    Some(argmap),
+                                    code_tree,
+                                );
+                                Self::evaluate(new_context)
+                            }
+                            Procedure::Internal(name) => {
+                                let proc = Self::get_internal_procedure(name.as_str()).unwrap();
+                                proc(context.clone(), params.as_slice())
+                            }
+                        },
+                        data => Ok(data.clone()),
+                    }
+                }
                 Operator::Associate => {
-                    let left_eval =
-                        Self::evaluate_term(context.clone(), left.as_ref().unwrap(), args)?;
-                    let right_eval = Self::evaluate_term(context.clone(), right.as_ref(), args)?;
-                    Ok(Data::Map(Some(Box::new(BTreeMap::from([(left_eval, right_eval)])))))
-                },
+                    let left_eval = Self::evaluate_term(context.clone(), left.as_ref().unwrap())?;
+                    let right_eval = Self::evaluate_term(context.clone(), right.as_ref())?;
+                    Ok(Data::Map(Some(Box::new(BTreeMap::from([(
+                        left_eval, right_eval,
+                    )])))))
+                }
+                Operator::Checkpoint => {
+                    let left_try_eval =
+                        Self::evaluate_term(context.clone(), left.as_ref().unwrap());
+                    match left_try_eval {
+                        Ok(data) => Ok(data),
+                        Err(error) => Self::evaluate_term(
+                            context.clone(),
+                            &Term::DoubleOperatorExpression {
+                                operator: Operator::Apply,
+                                left: Some(Box::new(right.as_ref().clone())),
+                                right: Box::new(Term::Value {
+                                    value: Data::String(Some(error.to_string())),
+                                    line: *line,
+                                }),
+                                line: *line,
+                            },
+                        ),
+                    }
+                }
                 _ => Self::math(
                     operator.clone(),
-                    Self::evaluate_term(context.clone(), left.as_ref().unwrap(), args)?,
-                    Self::evaluate_term(context.clone(), right.as_ref(), args)?,
+                    Self::evaluate_term(context.clone(), left.as_ref().unwrap())?,
+                    Self::evaluate_term(context.clone(), right.as_ref())?,
                     *line,
                 ),
             },
-            Term::ProcedureCall {
-                name,
-                parameters,
-                line,
-            } => {
-                let val = Self::evaluate_term(context.clone(), parameters.as_ref(), args)?;
-                let params = match val {
-                    Data::Array (
-                        value
-                    ) => value
-                        .map(|val| val.iter().cloned().collect::<Vec<Data>>())
-                        .unwrap_or_default(),
-                    data => vec![data],
-                };
-                Self::run_command(context, name.as_str(), &params, *line)
-            }
             Term::If {
                 condition,
                 if_true,
                 otherwise,
                 line,
             } => {
-                let condition =
-                    Self::evaluate_term(context.clone(), condition.as_ref(), args)?.as_bool();
+                let condition = Self::evaluate_term(context.clone(), condition.as_ref())?.as_bool();
                 if let Some(condition) = condition {
                     if condition {
-                        Self::evaluate_term(context.clone(), if_true.as_ref().unwrap(), args)
+                        Self::evaluate_term(context.clone(), if_true.as_ref().unwrap())
                     } else if let Some(otherwise) = otherwise {
-                        Self::evaluate_term(context.clone(), otherwise.as_ref(), args)
+                        Self::evaluate_term(context.clone(), otherwise.as_ref())
                     } else {
                         Ok(Data::Integer(Some(1)))
                     }
@@ -481,25 +571,27 @@ impl ProgramContext {
                 line,
             } => {
                 while let Some(condition) =
-                    Self::evaluate_term(context.clone(), condition.as_ref(), args)?.as_bool()
+                    Self::evaluate_term(context.clone(), condition.as_ref())?.as_bool()
                 {
                     if !condition {
                         break;
                     }
-                    let _ = Self::evaluate_term(context.clone(), body.as_ref().unwrap(), args)?;
+                    let _ = Self::evaluate_term(context.clone(), body.as_ref().unwrap())?;
                 }
                 Ok(Data::Integer(Some(1)))
             }
             Term::Command { name, body, line } => {
-                let program = ProgramContext::from_dismangled_script(
+                // TODO: get this purged
+                /*let program = ProgramContext::from_procedure(
                     Some(context.clone()),
+                    None,
                     body.as_ref().unwrap().clone().as_ref().clone(),
                 );
                 context
                     .lock()
                     .unwrap()
                     .subcommands
-                    .insert(name.clone(), program);
+                    .insert(name.clone(), program);*/
                 Ok(Data::Integer(Some(1)))
             }
             Term::Value { value, line } => match value.clone() {
@@ -535,22 +627,22 @@ impl ProgramContext {
                     })),
                 },
                 Data::Integer(Some(left)) => match operator {
-                    Operator::Equals => Ok(Data::Boolean(Some(
+                    Operator::Equals => Ok(Data::Logical(Some(
                         left == Self::option_to_result(right.as_i64(), line)?,
                     ))),
-                    Operator::NotEquals => Ok(Data::Boolean(Some(
+                    Operator::NotEquals => Ok(Data::Logical(Some(
                         left != Self::option_to_result(right.as_i64(), line)?,
                     ))),
-                    Operator::Less => Ok(Data::Boolean(Some(
+                    Operator::Less => Ok(Data::Logical(Some(
                         left < Self::option_to_result(right.as_i64(), line)?,
                     ))),
-                    Operator::LessEqual => Ok(Data::Boolean(Some(
+                    Operator::LessEqual => Ok(Data::Logical(Some(
                         left <= Self::option_to_result(right.as_i64(), line)?,
                     ))),
-                    Operator::Greater => Ok(Data::Boolean(Some(
+                    Operator::Greater => Ok(Data::Logical(Some(
                         left > Self::option_to_result(right.as_i64(), line)?,
                     ))),
-                    Operator::GreaterEqual => Ok(Data::Boolean(Some(
+                    Operator::GreaterEqual => Ok(Data::Logical(Some(
                         left >= Self::option_to_result(right.as_i64(), line)?,
                     ))),
                     Operator::Add => Ok(Data::Integer(Some(
@@ -589,22 +681,22 @@ impl ProgramContext {
                     })),
                 },
                 Data::Float(Some(left)) => match operator {
-                    Operator::Equals => Ok(Data::Boolean(Some(
+                    Operator::Equals => Ok(Data::Logical(Some(
                         left == Self::option_to_result(right.as_f64(), line)?,
                     ))),
-                    Operator::NotEquals => Ok(Data::Boolean(Some(
+                    Operator::NotEquals => Ok(Data::Logical(Some(
                         left != Self::option_to_result(right.as_f64(), line)?,
                     ))),
-                    Operator::Less => Ok(Data::Boolean(Some(
+                    Operator::Less => Ok(Data::Logical(Some(
                         left < Self::option_to_result(right.as_f64(), line)?,
                     ))),
-                    Operator::LessEqual => Ok(Data::Boolean(Some(
+                    Operator::LessEqual => Ok(Data::Logical(Some(
                         left <= Self::option_to_result(right.as_f64(), line)?,
                     ))),
-                    Operator::Greater => Ok(Data::Boolean(Some(
+                    Operator::Greater => Ok(Data::Logical(Some(
                         left > Self::option_to_result(right.as_f64(), line)?,
                     ))),
-                    Operator::GreaterEqual => Ok(Data::Boolean(Some(
+                    Operator::GreaterEqual => Ok(Data::Logical(Some(
                         left >= Self::option_to_result(right.as_f64(), line)?,
                     ))),
                     Operator::Add => Ok(Data::Float(Some(
@@ -627,17 +719,17 @@ impl ProgramContext {
                         line,
                     })),
                 },
-                Data::Boolean(Some(left)) => match operator {
-                    Operator::Equals => Ok(Data::Boolean(Some(
+                Data::Logical(Some(left)) => match operator {
+                    Operator::Equals => Ok(Data::Logical(Some(
                         left == Self::option_to_result(right.as_bool(), line)?,
                     ))),
-                    Operator::NotEquals => Ok(Data::Boolean(Some(
+                    Operator::NotEquals => Ok(Data::Logical(Some(
                         left != Self::option_to_result(right.as_bool(), line)?,
                     ))),
-                    Operator::And => Ok(Data::Boolean(Some(
+                    Operator::And => Ok(Data::Logical(Some(
                         left && Self::option_to_result(right.as_bool(), line)?,
                     ))),
-                    Operator::Or => Ok(Data::Boolean(Some(
+                    Operator::Or => Ok(Data::Logical(Some(
                         left || Self::option_to_result(right.as_bool(), line)?,
                     ))),
                     _ => Err(anyhow!(RuntimeError {
@@ -658,25 +750,17 @@ impl ProgramContext {
         }
     }
 
-    fn run_command(
-        context: Arc<Mutex<ProgramContext>>,
+    fn get_internal_procedure(
         command: &str,
-        parameters: &[Data],
-        line: usize,
-    ) -> anyhow::Result<Data> {
+    ) -> Option<&fn(Arc<Mutex<ProgramContext>>, &[Data]) -> anyhow::Result<Data>> {
         if let Some(command) = INTERNAL_COMMANDS.get(command) {
             if let ProgramType::Internal { name, procedure } = &command.command {
-                (procedure)(context.clone(), parameters)
+                Some(procedure)
             } else {
-                Err(anyhow!(
-                    "The internal command is not an internal command, and pigs are flying."
-                ))
+                panic!("The internal command is not an internal command, and pigs are flying.")
             }
-        } else if let Ok(command) = ProgramContext::get_subcommand(context.clone(), command, line) {
-            let program = command.clone();
-            Self::evaluate(program, parameters)
         } else {
-            Err(anyhow!("Invalid procedure {}", command))
+            None
         }
     }
 
@@ -707,6 +791,6 @@ pub fn format_string(context: Arc<Mutex<ProgramContext>>, command: &str, line: u
 /// Runs a shell script from file path
 pub fn run_script(script: &str) -> anyhow::Result<Data> {
     let code_tree = dismangle_script(script)?;
-    let prog = ProgramContext::from_dismangled_script(None, code_tree);
-    ProgramContext::evaluate(prog, &[])
+    let prog = ProgramContext::from_procedure(None, None, code_tree);
+    ProgramContext::evaluate(prog)
 }

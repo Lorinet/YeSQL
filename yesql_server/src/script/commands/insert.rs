@@ -37,7 +37,7 @@ pub fn insert(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
 fn typecheck_row(signature: &[Variable], row: Data) -> anyhow::Result<Vec<Data>> {
     println!("{:?} {:?}",  signature, row);
     match row {
-        Data::Array(Some(array)) => {
+        Data::List(Some(array)) => {
             if array.len() != signature.len() {
                 return Err(anyhow!(
                     "typecheck_row: record length does not match table signature"

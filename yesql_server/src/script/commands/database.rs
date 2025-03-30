@@ -74,7 +74,7 @@ pub fn get_databases(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyh
     if args.len() != 0 {
         return Err(anyhow!("get_databases ain't taking no arguments"));
     }
-    Ok(Data::Array(Some(Box::new(
+    Ok(Data::List(Some(Box::new(
         fs::read_dir(&*DATA_FOLDER)?
             .filter(|dir| dir.is_ok())
             .filter(|dir| dir.as_ref().unwrap().path().is_dir())

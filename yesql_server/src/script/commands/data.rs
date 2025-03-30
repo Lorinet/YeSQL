@@ -22,7 +22,7 @@ pub fn declare(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Re
     if args.len() == 1 {
         Ok(args[0].clone())
     } else {
-        Ok(Data::Array(Some(Box::new(
+        Ok(Data::List(Some(Box::new(
             args.iter().cloned().collect::<Vec<_>>(),
         ))))
     }
@@ -34,7 +34,7 @@ pub fn default(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Re
     }
     if let Data::Signature(Some(sig)) = &args[0] {
         let mut sig = sig.as_ref().clone();
-        sig.data = args[1].clone();
+        sig.data = Data::try_cast(&sig.data, &args[1]).ok_or(anyhow!("Invalid value {:?}", args[1]))?;
         Ok(Data::Signature(Some(Box::new(sig))))
     } else {
         Err(anyhow!("default: expected signature"))
@@ -46,7 +46,7 @@ pub fn get(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result
         return Err(anyhow!("take: expected 2 arguments"));
     }
     match (&args[0], &args[1]) {
-        (Data::Array(Some(array)), Data::Integer(Some(index))) => array
+        (Data::List(Some(array)), Data::Integer(Some(index))) => array
             .get(index.clone() as usize)
             .cloned()
             .ok_or(anyhow!("List index out of bounds")),
