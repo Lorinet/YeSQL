@@ -1,7 +1,8 @@
 [workspace]
 members = [
     "yesql_server",
-    "yesql_client"
+    "yesql_client",
+    "trie"
 ]
 resolver = "2"
 

@@ -22,7 +22,7 @@ pub fn create_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> an
     } else {
         return Err(anyhow!("use_database: no name specified"));
     }
-    Ok(Data::Integer(Some(0)))
+    Ok(Data::String(Some(String::from("Database created successfully!"))))
 }
 
 

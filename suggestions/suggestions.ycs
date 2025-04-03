@@ -1,0 +1,35 @@
+database
+table
+index
+create_table
+delete_table
+create_database
+delete_database
+create_index
+delete_index
+select
+integer
+float
+string
+logical
+datetime
+procedure
+list
+map
+where
+like
+between
+in
+== none
+!= none
+count
+sum
+avg
+min
+max
+group
+order
+get
+
+let list a = (2, 2, 4)
+a >>= get 2

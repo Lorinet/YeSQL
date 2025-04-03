@@ -6,3 +6,8 @@ edition = "2021"
 [dependencies]
 anyhow = "1.0.97"
 ureq = "3.0.8"
+trie = { path = "../trie"}
+walkdir = "2.5.0"
+strip-ansi-escapes = "0.2"
+terminal_size = "0.2"
+crossterm = "0.28.1"
