@@ -9,7 +9,7 @@ fn main() -> anyhow::Result<()> {
         let mut query = String::new();
         let mut input;
         loop {
-            print!("> ");
+            //print!("> ");
             io::stdout().flush()?;
             input = String::new();
             io::stdin().read_line(&mut input)?;

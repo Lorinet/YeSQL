@@ -1,13 +1,13 @@
 pub mod data;
 
+use crate::database::data::{Attributes, Data, Variable};
 use anyhow::anyhow;
+use lazy_static::lazy_static;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use lazy_static::lazy_static;
-use crate::database::data::{Data, Variable};
 
 type ID = u64;
 type Row = Vec<Data>;
@@ -88,7 +88,7 @@ impl Database {
         fs::write(&file, serde_cbor::to_vec(&self)?)?;
         Ok(())
     }
-    
+
     pub fn get_tables(&self) -> anyhow::Result<Vec<&Table>> {
         Ok(self.tables.iter().collect())
     }
@@ -118,20 +118,49 @@ impl Database {
         Ok(())
     }
 
-    pub fn delete_table(&mut self, name: &str) -> anyhow::Result<()> {
-        //self.reload()?;
+    pub fn delete_table(&mut self, name: &str, check_empty: bool) -> anyhow::Result<()> {
         let table = self
             .tables
             .iter()
             .find(|t| t.name == name)
             .ok_or(anyhow!("Table {} not found", name))?
             .clone();
-        self.tables.retain(|t| t.name != name);
         let tx = self.record_file.as_ref().unwrap().begin_write()?;
         {
+            let table_tree_name = (if table.index_to.is_some() {
+                String::from("index_")
+            } else {
+                String::from("table_")
+            }) + &table.name;
+            let table_tree =
+                tx.get_or_create_tree(table_tree_name.as_bytes())?;
+            if check_empty && !table_tree.is_empty() {
+                return Err(anyhow!("Table {} still has records in it!", table.name));
+            }
+            if let Some(parent) = table.index_to.as_ref() {
+                let mut parent = self.get_table(parent)?.clone();
+                parent.indexes.retain(|ix| ix != name);
+                self.modify_table(parent)?;
+            }
+            for index in table.indexes.iter() {
+                self.delete_table(index, false)?;
+            }
+            self.tables.retain(|t| t.name != name);
             tx.delete_tree((String::from("table_") + table.name.as_str()).as_bytes())?;
         }
         tx.commit()?;
+        self.record_file.as_ref().unwrap().sync()?;
+        self.save()?;
+        Ok(())
+    }
+
+    pub fn modify_table(&mut self, table: Table) -> anyhow::Result<()> {
+        let table_mut = self
+            .tables
+            .iter_mut()
+            .find(|t| t.name == table.name)
+            .ok_or(anyhow!("Table {} not found", table.name))?;
+        *table_mut = table;
         self.record_file.as_ref().unwrap().sync()?;
         self.save()?;
         Ok(())
@@ -144,16 +173,62 @@ impl Database {
             .iter()
             .find(|t| t.name == table)
             .ok_or(anyhow!("Table {} not found", table))?;
+        let primary_key_index = table
+            .primary_key
+            .clone()
+            .map(|key_id| table.columns.iter().position(|col| col.id == key_id))
+            .flatten();
         let tx = self.record_file.as_mut().unwrap().begin_write()?;
         {
             let mut table_tree =
                 tx.get_or_create_tree((String::from("table_") + table.name.as_str()).as_bytes())?;
             let mut rows_tree = tx.get_or_create_tree("data".as_bytes())?;
+            let mut indexes_trees = Vec::new();
+            for index_name in table.indexes.iter() {
+                let index_tab = self.get_table(&index_name)?;
+                let index_key_meta = index_tab.columns[0].signature.attributes.clone();
+                let index_key_index = {
+                    let (index_target, index_column_id) = index_key_meta
+                        .reference
+                        .ok_or(anyhow!("Invalid index table {}", index_name))?;
+                    if index_target != table.name {
+                        return Err(anyhow!(
+                            "Index table {} does not refer to {}",
+                            index_name,
+                            table.name
+                        ));
+                    }
+                    table
+                        .columns
+                        .iter()
+                        .position(|col| col.id == index_column_id)
+                        .ok_or(anyhow!(
+                            "Cannot find column {} in {}",
+                            index_column_id,
+                            table.name
+                        ))?
+                };
+                let index_tree = tx.get_or_create_tree(
+                    (String::from("index_") + index_name.as_str()).as_bytes(),
+                )?;
+                indexes_trees.push((index_key_index, index_tree));
+            }
             for value in values {
                 let bson = serde_cbor::to_vec(&value)?;
-                let id = self.create_id().to_be_bytes();
-                table_tree.insert(&id, &id)?;
-                rows_tree.insert(&id, &bson)?;
+                let row_id = self.create_id();
+                let key = match primary_key_index {
+                    Some(primary_key) => serde_cbor::to_vec(&value[primary_key])?,
+                    None => row_id.to_be_bytes().to_vec(),
+                };
+                let row_id_bytes = row_id.to_be_bytes();
+                table_tree.insert(&key, &row_id_bytes)?;
+                rows_tree.insert(&row_id_bytes, &bson)?;
+                for (index_key_index, index_tree) in indexes_trees.iter_mut() {
+                    index_tree.insert(
+                        &serde_cbor::to_vec(&value[*index_key_index])?,
+                        &row_id_bytes,
+                    )?;
+                }
             }
         }
         tx.commit()?;
@@ -189,6 +264,111 @@ impl Database {
         Ok(results)
     }
 
+    pub fn update_indexes(&mut self, table: &str) -> anyhow::Result<()> {
+        let table = self
+            .tables
+            .iter()
+            .find(|t| t.name == table)
+            .ok_or(anyhow!("Table {} not found", table))?;
+        let tx = self.record_file.as_mut().unwrap().begin_write()?;
+        {
+            let mut table_tree =
+                tx.get_or_create_tree((String::from("table_") + table.name.as_str()).as_bytes())?;
+            let mut rows_tree = tx.get_or_create_tree("data".as_bytes())?;
+            let mut indexes_trees = Vec::new();
+            for index_name in table.indexes.iter() {
+                let index_tab = self.get_table(&index_name)?;
+                let index_key_meta = index_tab.columns[0].signature.attributes.clone();
+                let index_key_index = {
+                    let (index_target, index_column_id) = index_key_meta
+                        .reference
+                        .ok_or(anyhow!("Invalid index table {}", index_name))?;
+                    if index_target != table.name {
+                        return Err(anyhow!(
+                            "Index table {} does not refer to {}, but instead to {}",
+                            index_name,
+                            table.name,
+                            index_target
+                        ));
+                    }
+                    table
+                        .columns
+                        .iter()
+                        .position(|col| col.id == index_column_id)
+                        .ok_or(anyhow!(
+                            "Cannot find column {} in {}",
+                            index_column_id,
+                            table.name
+                        ))?
+                };
+                let index_tree = tx.get_or_create_tree(
+                    (String::from("index_") + index_name.as_str()).as_bytes(),
+                )?;
+                indexes_trees.push((index_key_index, index_tree));
+            }
+            for row in table_tree.iter()? {
+                let row = row?;
+                let row_id = row.1.as_ref();
+                let row_data = serde_cbor::from_slice::<Row>(
+                    rows_tree
+                        .get(row_id)?
+                        .ok_or(anyhow!(
+                            "Row ID does not match any records in table {}",
+                            table.name
+                        ))?
+                        .as_ref(),
+                )?;
+                for (index_key_index, index_tree) in indexes_trees.iter_mut() {
+                    index_tree.insert(&serde_cbor::to_vec(&row_data[*index_key_index])?, row_id)?;
+                }
+            }
+        }
+        tx.commit()?;
+        self.record_file.as_mut().unwrap().sync()?;
+        self.save()?;
+        Ok(())
+    }
+
+    pub fn dump(&mut self) -> anyhow::Result<()> {
+        {
+            let tx = self.record_file.as_mut().unwrap().begin_read()?;
+            let rows_tree = tx
+                .get_tree("data".as_bytes())?
+                .ok_or(anyhow!("Table records not found"))?;
+            for table in self.tables.iter() {
+                println!("TABLE {}:", table.name);
+                let table_tree_name = (if table.index_to.is_some() {
+                    String::from("index_")
+                } else {
+                    String::from("table_")
+                }) + &table.name;
+                let table_tree = tx
+                    .get_tree(table_tree_name.as_bytes())?
+                    .ok_or(anyhow!("Table records not found"))?;
+                for key in table_tree.iter()? {
+                    let key = key?;
+                    if table.primary_key.is_some() {
+                        print!("{:?}", serde_cbor::from_slice::<Data>(key.0.as_ref())?);
+                    } else {
+                        print!("{}", ID::from_be_bytes(key.0.as_ref().try_into()?));
+                    }
+                    print!("  ===>  {}", ID::from_be_bytes(key.1.as_ref().try_into()?));
+                    println!();
+                }
+            }
+            println!("\nRAW DATA:");
+            for row in rows_tree.iter()? {
+                let row = row?;
+                let row_id = ID::from_be_bytes(row.0.as_ref().try_into()?);
+                let row_data = serde_cbor::from_slice::<Row>(row.1.as_ref())?;
+                println!("{}: {:?}", row_id, row_data);
+            }
+        }
+        self.record_file.as_mut().unwrap().sync()?;
+        self.save()?;
+        Ok(())
+    }
+
     pub fn create_id(&mut self) -> ID {
         self.id_handout += 1;
         self.id_handout
@@ -198,15 +378,16 @@ impl Database {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Table {
     pub name: String,
+    pub index_to: Option<String>,
     pub primary_key: Option<ID>,
     pub columns: Vec<Column>,
+    pub indexes: Vec<String>,
 }
 
 impl Table {}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Column {
+    pub id: ID,
     pub signature: Variable,
-    pub foreign_key: Option<ID>,
 }
-

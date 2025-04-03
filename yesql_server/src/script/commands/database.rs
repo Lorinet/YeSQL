@@ -1,5 +1,6 @@
 use crate::database::data::Data;
 pub(crate) use crate::database::{Database, DATA_FOLDER, LOADED_DATABASES};
+use crate::script::commands::database;
 use crate::script::executor::ProgramContext;
 use anyhow::anyhow;
 use std::fs;
@@ -82,4 +83,20 @@ pub fn get_databases(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyh
             .map(|tab| Data::String(Some(tab.clone())))
             .collect::<Vec<_>>(),
     ))))
+}
+
+pub fn dump(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 0 {
+        return Err(anyhow!("dump ain't taking no arguments"));
+    }
+    if let Some(dbname) = context.lock().unwrap().get_active_database() {
+        let mut db_lock = database::LOADED_DATABASES.lock().expect("Mutex error");
+        if !db_lock.contains_key(dbname) {
+            return Err(anyhow!("read: database {} does not exist", dbname));
+        }
+        db_lock.get_mut(dbname).unwrap().dump()?;
+        Ok(Data::Integer(Some(0)))
+    } else {
+        Err(anyhow!("read: no active database"))
+    }
 }

@@ -4,6 +4,7 @@ use crate::script::commands::database;
 use crate::script::executor::ProgramContext;
 use anyhow::anyhow;
 use std::sync::{Arc, Mutex};
+use crate::database::data::{Attributes, Variable};
 
 pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() != 2 {
@@ -30,32 +31,36 @@ pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
         Data::Signature(Some(sig)) => vec![args[1].clone()],
         _ => return Err(anyhow!("invalid column signature")),
     };
+
+    let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
+    let mut db = db_lock.get_mut(dbname.as_str()).ok_or(anyhow!("Database {} doex not exist", dbname))?;
+
     let mut columns = Vec::new();
+    let mut primary_key = None;
     for signature in signatures {
         if let Data::Signature(Some(sig)) = signature {
             columns.push(Column {
+                id: db.create_id(),
                 signature: sig.as_ref().clone(),
-                foreign_key: None,
             });
+            if sig.attributes.key {
+                if primary_key.is_some() {
+                    return Err(anyhow!("A table can only have a single primary key!"));
+                }
+                primary_key = Some(columns.last().unwrap().id);
+            }
         } else {
             return Err(anyhow!("invalid column signature"));
         }
     }
-    println!("cols: {:#?}", columns);
     let table = Table {
         name: table_name,
-        primary_key: None,
+        index_to: None,
+        primary_key,
         columns,
+        indexes: Vec::new(),
     };
-    let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
-    if db_lock.contains_key(dbname.as_str()) {
-        db_lock
-            .get_mut(dbname.as_str())
-            .unwrap()
-            .create_table(table)?;
-    } else {
-        return Err(anyhow!("Database {} does not exist", dbname));
-    }
+    db.create_table(table)?;
     Ok(args[1].clone())
 }
 
@@ -68,17 +73,9 @@ pub fn delete_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
         args.first().unwrap(),
     ) {
         let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
-        if db_lock.contains_key(dbname) {
-            db_lock.get_mut(dbname).unwrap().delete_table(tablename)?;
-        } else {
-            return Err(anyhow!("Database {} does not exist", dbname));
-        }
-        context
-            .lock()
-            .expect("Nutex error")
-            .set_active_database(None)
+        db_lock.get_mut(dbname).ok_or(anyhow!("Database {} does not exist", dbname))?.delete_table(tablename, true)?;
     } else {
-        return Err(anyhow!("use_database: no name specified"));
+        return Err(anyhow!("delete_table: no name specified"));
     }
     Ok(Data::Integer(Some(0)))
 }

@@ -35,7 +35,7 @@ pub fn insert(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
 }
 
 fn typecheck_row(signature: &[Variable], row: Data) -> anyhow::Result<Vec<Data>> {
-    println!("{:?} {:?}",  signature, row);
+    //println!("{:?} {:?}", signature, row);
     match row {
         Data::List(Some(array)) => {
             if array.len() != signature.len() {
@@ -48,7 +48,11 @@ fn typecheck_row(signature: &[Variable], row: Data) -> anyhow::Result<Vec<Data>>
                 if v.is(&signature[index].data) {
                     result.push(v.clone());
                 } else {
-                    return Err(anyhow!("typecheck_row: row type mismatch (expected {:?}, got {:?})", &signature[index].data, v));
+                    return Err(anyhow!(
+                        "typecheck_row: row type mismatch (expected {:?}, got {:?})",
+                        &signature[index].data,
+                        v
+                    ));
                 }
             }
             Ok(result)
@@ -64,9 +68,10 @@ fn typecheck_row(signature: &[Variable], row: Data) -> anyhow::Result<Vec<Data>>
                         ));
                     }
                     result.push(value.clone());
-                } else if sig.nullable || sig.data.has_value() {
-                    // if has default or can be null
-                    result.push(sig.data.clone())
+                } else if sig.nullable {
+                    result.push(Data::none_cast(&sig.data))
+                } else if let Some(default) = &sig.attributes.default {
+                    result.push(default.clone());
                 } else {
                     return Err(anyhow!(
                         "typecheck_row: missing value for column {}",

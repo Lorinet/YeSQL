@@ -1,4 +1,4 @@
-use crate::database::data::{Data, Procedure, Variable};
+use crate::database::data::{Data, Procedure, Attributes, Variable};
 use crate::script;
 use crate::script::commands::*;
 use crate::script::dismangler::{dismangle_script, Operator, Term};
@@ -446,6 +446,32 @@ impl ProgramContext {
                         }
                     }
                 }
+                Operator::Glue => {
+                    let left_eval = Self::evaluate_term(context.clone(), left.as_ref().unwrap())?;
+                    let right_eval = Self::evaluate_term(context.clone(), right.as_ref())?;
+                    match (left_eval, right_eval) {
+                        (Data::Map(Some(left_map)), Data::Map(Some(right_map))) => {
+                            let mut left_map = *left_map;
+                            for (k, v) in right_map.into_iter() {
+                                left_map.insert(k, v);
+                            }
+                            Ok(Data::Map(Some(Box::new(left_map))))
+                        }
+                        (Data::String(Some(left_str)), Data::String(Some(right_str))) => {
+                            Ok(Data::String(Some(left_str + right_str.as_str())))
+                        }
+                        (Data::List(Some(left_list)), Data::List(Some(right_list))) => {
+                            let mut left_list = left_list.as_ref().clone();
+                            left_list.extend(right_list.into_iter());
+                            Ok(Data::List(Some(Box::new(left_list))))
+                        }
+                        _ => Err(anyhow!("Cannot glue anything other than strings, lists and maps!"))
+                    }
+                }
+                Operator::Sequence => {
+                    Self::evaluate_term(context.clone(),  left.as_ref().unwrap())?;
+                    Self::evaluate_term(context.clone(), right.as_ref())
+                }
                 Operator::Apply => {
                     let params = match right.as_ref() {
                         Term::None => vec![],
@@ -484,6 +510,7 @@ impl ProgramContext {
                                             Variable {
                                                 name: signature[i].name.clone(),
                                                 data: params[i].clone(),
+                                                attributes: Attributes::default(),
                                                 nullable: signature[i].nullable,
                                             },
                                         );
@@ -547,6 +574,7 @@ impl ProgramContext {
                 condition,
                 if_true,
                 otherwise,
+                is_but,
                 line,
             } => {
                 let condition = Self::evaluate_term(context.clone(), condition.as_ref())?.as_bool();

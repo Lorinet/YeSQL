@@ -1,4 +1,5 @@
-use crate::database::data::Data;
+use crate::database::data::{Attributes, Data};
+use crate::database::LOADED_DATABASES;
 use crate::script::executor::ProgramContext;
 use anyhow::anyhow;
 use std::ops::Index;
@@ -34,10 +35,74 @@ pub fn default(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Re
     }
     if let Data::Signature(Some(sig)) = &args[0] {
         let mut sig = sig.as_ref().clone();
-        sig.data = Data::try_cast(&sig.data, &args[1]).ok_or(anyhow!("Invalid value {:?}", args[1]))?;
+        let default_data =
+            Data::try_cast(&sig.data, &args[1]).ok_or(anyhow!("Invalid value {:?}", args[1]))?;
+        sig.attributes = Attributes {
+            key: sig.attributes.key,
+            reference: sig.attributes.reference,
+            default: Some(default_data),
+        };
         Ok(Data::Signature(Some(Box::new(sig))))
     } else {
         Err(anyhow!("default: expected signature"))
+    }
+}
+
+pub fn key(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 1 {
+        return Err(anyhow!("default: expected 1 argument"));
+    }
+    if let Data::Signature(Some(sig)) = &args[0] {
+        let mut sig = sig.as_ref().clone();
+        sig.attributes = Attributes {
+            key: true,
+            reference: sig.attributes.reference,
+            default: sig.attributes.default,
+        };
+        Ok(Data::Signature(Some(Box::new(sig))))
+    } else {
+        Err(anyhow!("default: expected signature"))
+    }
+}
+
+pub fn reference(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 3 {
+        return Err(anyhow!("default: expected 2 arguments"));
+    }
+    if let (Some(dbname), Data::Signature(Some(sig)), Some(tablename), Some(columnname)) = (
+        context.lock().unwrap().get_active_database(),
+        &args[0],
+        &args[1].as_string(),
+        &args[2].as_string(),
+    ) {
+        let mut sig = sig.as_ref().clone();
+        let table;
+        let db_lock = LOADED_DATABASES.lock().expect("Mutex error");
+        if db_lock.contains_key(dbname) {
+            table = db_lock.get(dbname).unwrap().get_table(tablename)?;
+        } else {
+            return Err(anyhow!("Database {} does not exist", dbname));
+        }
+        let col_id = table
+            .columns
+            .iter()
+            .find(|column| column.signature.name == sig.name)
+            .ok_or(anyhow!(
+                "Column {} not found in table {}",
+                columnname,
+                tablename
+            ))?
+            .id;
+        sig.attributes = Attributes {
+                key: sig.attributes.key,
+                reference: Some((tablename.to_string(), col_id)),
+                default: sig.attributes.default,
+            };
+        Ok(Data::Signature(Some(Box::new(sig))))
+    } else {
+        Err(anyhow!(
+            "reference: expected signature, table name and column name"
+        ))
     }
 }
 
@@ -56,6 +121,8 @@ pub fn get(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result
             .nth(index.clone() as usize)
             .map(|char| Data::String(Some(String::from(char))))
             .ok_or(anyhow!("String index out of bounds")),
-        _ => Err(anyhow!("take: expected array, map or string with valid indexes"))
+        _ => Err(anyhow!(
+            "take: expected array, map or string with valid indexes"
+        )),
     }
 }

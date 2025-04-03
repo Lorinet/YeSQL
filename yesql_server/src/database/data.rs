@@ -1,3 +1,4 @@
+use crate::database::ID;
 use crate::script::dismangler;
 use anyhow::anyhow;
 use chrono::{DateTime, NaiveDateTime};
@@ -133,7 +134,23 @@ impl Data {
                 .map(|val| Self::Signature(Some(Box::new(val)))),
             Self::List(to_value) => value.as_array().map(|val| Self::List(Some(Box::new(val)))),
             Self::Map(to_value) => value.as_map().map(|val| Self::Map(Some(Box::new(val)))),
-            Data::Procedure(procedure) => value.as_procedure().map(|val| Self::Procedure(Some(Box::new(val)))),
+            Data::Procedure(procedure) => value
+                .as_procedure()
+                .map(|val| Self::Procedure(Some(Box::new(val)))),
+        }
+    }
+    
+    pub fn none_cast(reference: &Data) -> Data {
+        match reference {
+            Self::String(_) => Data::String(None),
+            Self::Integer(_) => Data::Integer(None),
+            Self::Float(_) => Data::Float(None),
+            Self::Logical(_) => Data::Logical(None),
+            Self::DateTime(_) => Data::DateTime(None),
+            Self::Signature(_) => Data::Signature(None),
+            Self::List(_) => Data::List(None),
+            Self::Map(_) => Data::Map(None),
+            Data::Procedure(_) => Data::Procedure(None),
         }
     }
 
@@ -329,7 +346,7 @@ impl Data {
             None
         }
     }
-    
+
     pub fn as_procedure(&self) -> Option<Procedure> {
         if let Data::Procedure(procedure) = self {
             procedure.as_ref().map(|bx| bx.as_ref().clone())
@@ -344,6 +361,7 @@ pub struct Variable {
     pub name: String,
     pub data: Data,
     pub nullable: bool,
+    pub attributes: Attributes,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
@@ -352,5 +370,22 @@ pub enum Procedure {
         signature: Vec<Variable>,
         term: dismangler::Term,
     },
-    Internal(String)
+    Internal(String),
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
+pub struct Attributes {
+    pub(crate) key: bool,
+    pub(crate) reference: Option<(String, ID)>,
+    pub(crate) default: Option<Data>,
+}
+
+impl Default for Attributes {
+    fn default() -> Self {
+        Attributes {
+            key: false,
+            reference: None,
+            default: None,
+        }
+    }
 }

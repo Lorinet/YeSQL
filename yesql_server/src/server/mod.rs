@@ -64,7 +64,7 @@ fn handle_connection(mut stream: TcpStream) -> anyhow::Result<()> {
         let res = serve_query(request.body).map_err(|err| serde_error::Error::new(&*err));
         let js = serde_cbor::to_vec(&res)?;
         let bin = serde_cbor::ser::to_vec(&res)?;
-        println!("Binary: {:?}\nString: {}", bin, unsafe {str::from_utf8_unchecked(&bin)});
+        //println!("Binary: {:?}\nString: {}", bin, unsafe {str::from_utf8_unchecked(&bin)});
         respond(
             &mut stream,
             200,

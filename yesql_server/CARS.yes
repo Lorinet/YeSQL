@@ -1,0 +1,22 @@
+[
+    delete_database "indexdb"
+    create_database "indexdb"
+    use_database "indexdb"
+    create_table ("Cars", (integer id >>= default 0 >>= key, string name >>= default "Car", float price))
+    insert ("Cars", ("name": "Dacia Logam", "price": 500.12))
+    create_index ("CarsByPrice", "Cars", "price")
+    insert ("Cars", ("id": 1, "price": 834.3))
+    insert ("Cars", ("id": 3, "name": "BMW", "price": 1212.12))
+    insert ("Cars", ("id": 6, "name": "Bentley Continental GT", "price": 1123443.22))
+    create_index ("CarsByName", "Cars", "name")
+    insert ("Cars", ("id": 2, "name": "Skoda Octavia", "price": 750.99))
+    insert ("Cars", ("id": 5, "name": "lada", "price": 50.99))
+    dump
+    delete_index "CarsByName"
+    insert ("Cars", ("id": 4, "name": "Maybach S680", "price": 240292.56))
+    insert ("Cars", ("id": 7, "name": "supra", "price": 829922.56))
+    dump
+    #delete_table "Cars"
+    select "Cars"
+]
+go
