@@ -144,6 +144,7 @@ impl Console {
         y -= self.write(self.current_suggestion.clone().as_str()) as u16;
         //print!("{}{}{}", cursor::Goto(x, y), TEXT_COLOR, cursor::Show);
         execute!(stdout(), MoveTo(x, y)).unwrap();
+        //execute!(stdout(), MoveTo(x + 4, y)).unwrap();
         execute!(stdout(), SetForegroundColor(TEXT_COLOR)).unwrap();
         execute!(stdout(), Show).unwrap();
         self.flush();
@@ -264,11 +265,27 @@ impl Console {
                 print!("{}", SetForegroundColor(TEXT_COLOR));
             }
         }
+        stdout().flush().unwrap();
+
+        /// Get terminal size and cursor position
+        let (width, _) = terminal_size::terminal_size().unwrap();
+
+        if let Ok((mut x, mut y)) = cursor::position() {
+            let visual_len = self.input.len() as u16 % width.0;
+                let lines = self.input.len() as u16 / width.0;
+                y += lines;
+                x = visual_len;
+
+                /// Move cursor to calculated position
+                execute!(stdout(), MoveTo(x + 2, y)).unwrap();
+            }
         self.change_suggestion("");
     }
 
     /// Writes a string to the screen, correctly handling line wraparound
     pub fn write(&mut self, text: &str) -> usize {
+        //let (x, mut y) = cursor::position().expect("Terminal error");
+        //execute!(stdout(), MoveTo(x + 2, y)).unwrap();
         let mut new_lines = 0;
         let (width, height) = terminal_size::terminal_size().unwrap();
         for character in text.chars() {
