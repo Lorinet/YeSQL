@@ -220,13 +220,17 @@ impl Database {
                     Some(primary_key) => serde_cbor::to_vec(&value[primary_key])?,
                     None => row_id.to_be_bytes().to_vec(),
                 };
+                let mut row_ids = table_tree.get(&key)?.map(|bytes| bytes.to_vec()).unwrap_or(vec![]);
                 let row_id_bytes = row_id.to_be_bytes();
-                table_tree.insert(&key, &row_id_bytes)?;
+                row_ids.extend_from_slice(&row_id_bytes);
+                table_tree.insert(&key, &row_ids)?;
                 rows_tree.insert(&row_id_bytes, &bson)?;
                 for (index_key_index, index_tree) in indexes_trees.iter_mut() {
+                    let mut row_ids = index_tree.get(&key)?.map(|bytes| bytes.to_vec()).unwrap_or(vec![]);
+                    row_ids.extend_from_slice(&row_id_bytes);
                     index_tree.insert(
                         &serde_cbor::to_vec(&value[*index_key_index])?,
-                        &row_id_bytes,
+                        &row_ids,
                     )?;
                 }
             }
@@ -254,9 +258,13 @@ impl Database {
                 .get_tree("data".as_bytes())?
                 .ok_or(anyhow!("Table records not found"))?;
             for key in table_tree.iter()? {
-                results.push(serde_cbor::from_slice::<Row>(
-                    rows_tree.get(key?.1.as_ref())?.unwrap().as_ref(),
-                )?)
+                let row_ids = key?.1;
+                let row_ids = row_ids.chunks_exact(8).collect::<Vec<_>>();
+                for row_id in row_ids {
+                    results.push(serde_cbor::from_slice::<Row>(
+                        rows_tree.get(row_id)?.unwrap().as_ref(),
+                    )?)
+                }
             }
         }
         self.record_file.as_mut().unwrap().sync()?;
@@ -308,18 +316,23 @@ impl Database {
             }
             for row in table_tree.iter()? {
                 let row = row?;
-                let row_id = row.1.as_ref();
-                let row_data = serde_cbor::from_slice::<Row>(
-                    rows_tree
-                        .get(row_id)?
-                        .ok_or(anyhow!(
-                            "Row ID does not match any records in table {}",
-                            table.name
-                        ))?
-                        .as_ref(),
-                )?;
-                for (index_key_index, index_tree) in indexes_trees.iter_mut() {
-                    index_tree.insert(&serde_cbor::to_vec(&row_data[*index_key_index])?, row_id)?;
+                let row_ids = row.1.as_ref().chunks_exact(8).collect::<Vec<_>>();
+                for row_id in row_ids.into_iter() {
+                    let row_data = serde_cbor::from_slice::<Row>(
+                        rows_tree
+                            .get(row_id)?
+                            .ok_or(anyhow!(
+                                "Row ID does not match any records in table {}",
+                                table.name
+                            ))?
+                            .as_ref(),
+                    )?;
+                    for (index_key_index, index_tree) in indexes_trees.iter_mut() {
+                        let index_key = &serde_cbor::to_vec(&row_data[*index_key_index])?;
+                        let mut index_row_ids = index_tree.get(&index_key)?.map(|bytes| bytes.to_vec()).unwrap_or(vec![]);
+                        index_row_ids.extend_from_slice(row_id);
+                        index_tree.insert(index_key, &index_row_ids)?;
+                    }
                 }
             }
         }
@@ -352,7 +365,9 @@ impl Database {
                     } else {
                         print!("{}", ID::from_be_bytes(key.0.as_ref().try_into()?));
                     }
-                    print!("  ===>  {}", ID::from_be_bytes(key.1.as_ref().try_into()?));
+                    let row_ids = key.1.as_ref();
+                    let row_ids = row_ids.chunks_exact(8).map(|bytes| ID::from_be_bytes(bytes.try_into().unwrap()).to_string()).reduce(|a, b| a + ", " + b.as_str()).unwrap();
+                    print!("  ===>  {}", row_ids);
                     println!();
                 }
             }

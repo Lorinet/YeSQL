@@ -2,3 +2,4 @@ target/
 yesql_server/data
 # FVM Version Cache
 .fvm/
+Cargo.lock
