@@ -1,27 +1,20 @@
-pub mod http;
 pub mod threadpool;
-
+use crate::{database, script};
 use anyhow::anyhow;
+use local_ip_address::local_ip;
 use log::{error, info};
 use once_cell::sync::Lazy;
 use std::collections::BTreeMap;
+use std::io::BufReader;
+use std::sync::Mutex;
+use std::sync::Arc;
 use std::{
+    io,
     io::prelude::*,
     net::{TcpListener, TcpStream},
 };
-use crate::{database, script};
-
-static CONTENT_TYPES: Lazy<BTreeMap<&str, &str>> = Lazy::new(|| {
-    BTreeMap::from([
-        ("html", "text/html; charset=utf-8"),
-        ("txt", "text/plain"),
-        ("ttf", "font/ttf"),
-        ("ico", "image/x-icon"),
-        ("js", "text/javascript; charset=utf-8"),
-        ("json", "application/json"),
-        ("css", "text/css; charset=utf-8"),
-    ])
-});
+use std::net::Shutdown;
+use crate::script::executor::ProgramContext;
 
 pub fn run_server() -> ! {
     info!("Starting YeSQL server...");
@@ -36,104 +29,49 @@ pub fn run_server() -> ! {
             }
             Ok((stream, address)) => (stream, address),
         };
-        pool.execute(move || {
-            if let Err(err) = handle_connection(stream) {
+        pool.execute(move || match handle_connection(stream) {
+            Err(err) => {
                 error!("Server error: {:?}", err);
             }
+            Ok(..) => {}
         });
     }
 }
 
 fn handle_connection(mut stream: TcpStream) -> anyhow::Result<()> {
-    let request = http::HttpRequest::read_from_stream(&stream)?;
-    //info!("Read request: {:#?}", request);
-    let mut parts = request.route.split('/');
-    parts.next();
-
-    let Ok(request_type) = parts.next().ok_or(anyhow!("Invalid request")) else {
-        error_response(
-            &mut stream,
-            "Invalid request",
-            None,
-        )?;
-        return Ok(());
-    };
-
-    
-    if request_type == "query" {
-        let res = serve_query(request.body).map_err(|err| serde_error::Error::new(&*err));
-        let js = serde_cbor::to_vec(&res)?;
-        let bin = serde_cbor::ser::to_vec(&res)?;
-        //println!("Binary: {:?}\nString: {}", bin, unsafe {str::from_utf8_unchecked(&bin)});
-        respond(
-            &mut stream,
-            200,
-            *CONTENT_TYPES.get("json").unwrap(),
-            js.as_slice(),
-        )?;
-    } else {
-        error_response(
-            &mut stream,
-            &format!("Invalid request type: {}", request_type),
-            None,
-        )?;
-    }
-    Ok(())
-}
-
-fn serve_query(body: Option<Vec<u8>>) -> anyhow::Result<database::data::Data> {
-    if let Some(body) = body {
-        let query = String::from_utf8(body)?;
-        let result = script::executor::run_script(query.as_str());
+    let mut context = Arc::new(Mutex::new(ProgramContext::default()));
+    loop {
+        let mut reader = BufReader::new(&stream);
+        let mut query = vec![];
+        let result = reader.read_until(0, &mut query);
+        if let Err(err) = result {
+            if let io::ErrorKind::ConnectionAborted = err.kind() {
+                info!("User session closed");
+                return Ok(());
+            }
+        }
+        if query.len() == 0 {
+            stream.shutdown(Shutdown::Both)?;
+            info!("User session closed");
+            return Ok(());
+        }
+        query.pop();
+        let query = String::from_utf8(query)?;
+        if query.trim().len() == 0 {
+            continue;
+        }
+        println!("Query: {}", query);
+        let result = script::executor::run_query(context.clone(), query.as_str());
         info!("Query complete: {:?}", result);
-        result
-    } else {
-        Err(anyhow!("Invalid request: Body missing"))
+        let result = result.map_err(|err| serde_error::Error::new(&*err));
+        let mut js = serde_cbor::to_vec(&result)?;
+        let mut message = js.len().to_be_bytes().to_vec();
+        message.append(&mut js);
+        stream.write_all(&message)?;
+        stream.flush()?;
     }
-}
-
-fn error_response(
-    stream: &mut TcpStream,
-    message: &str,
-    backtrace: Option<String>,
-) -> anyhow::Result<()> {
-    respond(
-        stream,
-        500,
-        *CONTENT_TYPES.get("txt").unwrap(),
-        format!(
-            "{}\n{}",
-            message,
-            backtrace.or(Some(String::new())).unwrap()
-        )
-        .as_bytes(),
-    )
-}
-
-fn respond(
-    stream: &mut TcpStream,
-    status_code: i32,
-    content_type: &str,
-    contents: &[u8],
-) -> anyhow::Result<()> {
-    let response = if status_code == 307 {
-        format!("{}\r\nLocation: {}\r\n\r\n", "HTTP/1.1 307 OK", unsafe {
-            std::str::from_utf8_unchecked(contents)
-        },)
-    } else {
-        format!(
-            "{}\r\nContent-Length: {}\r\nContent-Type: {}\r\nAccess-Control-Allow-Origin: *\r\n\r\n{}",
-            format!("HTTP/1.1 {} OK", status_code),
-            contents.len(),
-            content_type,
-            unsafe { std::str::from_utf8_unchecked(contents) },
-        )
-    };
-    stream.write_all(response.as_bytes())?;
-    stream.flush()?;
     Ok(())
 }
-
 #[macro_export]
 macro_rules! redirect {
     ($target:expr) => {{
