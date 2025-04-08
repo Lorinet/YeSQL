@@ -1,5 +1,5 @@
 use crate::database::data::Data::Procedure;
-use crate::database::data::{Data, Attributes, Variable};
+use crate::database::data::{Attributes, Data, Variable};
 use anyhow::anyhow;
 use fancy_regex::Regex;
 use lazy_static::lazy_static;
@@ -70,6 +70,7 @@ pub enum Operator {
     Checkpoint,
     Sequence,
     Glue,
+    Scope,
 }
 
 impl PartialEq for Operator {
@@ -114,6 +115,7 @@ impl TryFrom<&str> for Operator {
             "/!\\" => Ok(Self::Checkpoint),
             ">>>" => Ok(Self::Sequence),
             "++" => Ok(Self::Glue),
+            "|=>" => Ok(Self::Scope),
             _ => Err(SyntaxErrorKind::InvalidTerm),
         }
     }
@@ -152,12 +154,14 @@ impl Operator {
             Operator::Checkpoint => 11,
             Operator::Sequence => 18,
             Operator::Glue => 17,
+            Operator::Scope => 0,
         }
     }
 
     pub fn associativity(&self) -> Associativity {
         match &self {
             Operator::Not => Associativity::Right,
+            Operator::Scope => Associativity::Right,
             Operator::Delegate => Associativity::Right,
             Operator::Set => Associativity::Right,
             Operator::Yield => Associativity::Right,
@@ -210,11 +214,6 @@ impl TryFrom<&str> for Keyword {
 pub enum Term {
     /// Default, essentially no inherent functionality
     None,
-    /// A sequence of terms following one another, representing a link in an execution path
-    Chain {
-        term: Box<Term>,
-        next: Box<Term>,
-    },
     /// A value
     Value {
         value: Data,
@@ -279,12 +278,6 @@ pub enum Term {
         body: Option<Box<Term>>,
         line: usize,
     },
-    /// A `command` term containing the name of a defined subcommand and the term it evaluates to
-    Command {
-        name: String,
-        body: Option<Box<Term>>,
-        line: usize,
-    },
     Bracket {
         term: Box<Term>,
         line: usize,
@@ -297,32 +290,10 @@ impl Term {
         *self = term;
     }
 
-    /// Recursively chains together every term yielded by an iterator into a sequence of chained `Term::Chain`'s storing the elements
-    pub fn chain(iter: &mut impl Iterator<Item = Term>) -> Term {
-        let term = iter.next();
-        if let Some(term) = term {
-            let next = Self::chain(iter);
-            if let Term::None = &next {
-                term
-            } else {
-                Term::Chain {
-                    term: Box::new(term),
-                    next: Box::new(next),
-                }
-            }
-        } else {
-            Term::None
-        }
-    }
-
     /// Maps a function unto subterms
     pub fn map(&self, func: impl Fn(&Term) -> Term) -> Term {
         match self {
             Term::None => self.clone(),
-            Term::Chain { term, next } => Term::Chain {
-                term: Box::new(func(term.as_ref())),
-                next: Box::new(func(next.as_ref())),
-            },
             Term::Value { .. } => self.clone(),
             Term::Identifier { .. } => self.clone(),
             Term::CommandLine { .. } => self.clone(),
@@ -375,15 +346,28 @@ impl Term {
                 body: body.clone().map(|bod| Box::new(func(bod.as_ref()))),
                 line: *line,
             },
-            Term::Command { name, body, line } => Term::Command {
-                name: name.clone(),
-                body: body.clone().map(|bod| Box::new(func(bod.as_ref()))),
-                line: *line,
-            },
             Term::Bracket { term, line } => Term::Bracket {
                 term: Box::new(func(term.as_ref())),
                 line: *line,
             },
+        }
+    }
+
+    pub fn line(&self) -> usize {
+        match self {
+            Term::None => 0,
+            Term::Value { line, .. } => *line,
+            Term::Identifier { line, .. } => *line,
+            Term::CommandLine { line, .. } => *line,
+            Term::Operator { line, .. } => *line,
+            Term::Keyword { line, .. } => *line,
+            Term::DataType { line, .. } => *line,
+            Term::SingleOperatorExpression { line, .. } => *line,
+            Term::DoubleOperatorExpression { line, .. } => *line,
+            Term::If { line, .. } => *line,
+            Term::Otherwise { line, .. } => *line,
+            Term::While { line, .. } => *line,
+            Term::Bracket { line, .. } => *line,
         }
     }
 }
@@ -398,14 +382,9 @@ pub struct CodeWord {
 /// Represents a recursive structure of tokens grouped together in a particular way using brackets
 #[derive(Debug, Clone)]
 enum Group<T> {
-    Item {
-        processed: bool,
-        item: T,
-    },
-    Bracket {
-        processed: bool,
-        items: Vec<Group<T>>,
-    },
+    Unprocessed(T),
+    Bracket(Vec<Group<T>>),
+    Substituted(T),
 }
 
 impl<T> Group<T>
@@ -415,22 +394,20 @@ where
     /// Adds token to this paranthesis
     fn add(&mut self, par: Group<T>) {
         match self {
-            Group::Bracket { processed, items } => {
+            Group::Bracket(items) => {
                 items.push(par);
             }
-            Group::Item { processed, item } => {
-                *self = Group::Bracket {
-                    processed: false,
-                    items: vec![self.clone(), par],
-                }
+            Group::Unprocessed(item) => *self = Group::Bracket(vec![self.clone(), par]),
+            Group::Substituted(item) => {
+                panic!("Don't")
             }
         }
     }
 
     fn get(&self, index: usize) -> Option<&Group<T>> {
         match (self, index) {
-            (Group::Item { .. }, 0) => Some(self),
-            (Group::Bracket { processed, items }, index) => {
+            (Group::Unprocessed { .. }, 0) => Some(self),
+            (Group::Bracket(items), index) => {
                 if index < items.len() {
                     Some(&items[index])
                 } else {
@@ -443,14 +420,8 @@ where
 
     fn is_processed(&self) -> bool {
         match self {
-            Group::Item { processed, .. } | Group::Bracket { processed, .. } => *processed,
-        }
-    }
-
-    fn set_processed(&mut self) {
-        match self {
-            Group::Item { processed, item } => *processed = true,
-            Group::Bracket { processed, items } => *processed = true,
+            Group::Substituted(_) => true,
+            _ => false,
         }
     }
 }
@@ -459,8 +430,8 @@ impl<T> Index<usize> for Group<T> {
     type Output = Group<T>;
     fn index(&self, index: usize) -> &Self::Output {
         match (self, index) {
-            (Group::Item { .. }, 0) => self,
-            (Group::Bracket { processed, items }, index) => &items[index],
+            (Group::Unprocessed(_), 0) => self,
+            (Group::Bracket(items), index) => &items[index],
             _ => panic!("Index out of bounds"),
         }
     }
@@ -469,14 +440,14 @@ impl<T> Index<usize> for Group<T> {
 impl<T> IndexMut<usize> for Group<T> {
     fn index_mut(&mut self, index: usize) -> &mut Self::Output {
         let is_item = match (&*self, index) {
-            (Group::Item { .. }, 0) => true,
-            (Group::Bracket { processed, items }, index) => false,
+            (Group::Unprocessed(_), 0) => true,
+            (Group::Bracket(items), index) => false,
             _ => panic!("Index out of bounds"),
         };
         if is_item {
             self
         } else {
-            if let Self::Bracket { items, .. } = self {
+            if let Self::Bracket(items) = self {
                 &mut items[index]
             } else {
                 panic!("Go take a nap or something");
@@ -501,6 +472,7 @@ pub fn dismangle_script(code: &str) -> anyhow::Result<Term> {
             .join(" ")
     );*/
     let mut term_chain = dismangle_term(&code_tree)?;
+    //println!("Brackets: {:#?}", term_chain);
     let program_logic_tree = substitute_terms(&mut term_chain, 0)?.unwrap();
     //println!("RAW CODE TREE: {:#?}", program_logic_tree);
     //println!("PASS");
@@ -635,10 +607,7 @@ pub fn dismangle_term(code: &[CodeWord]) -> anyhow::Result<Group<Term>> {
 fn dismangle_brackets(
     iter: &mut Peekable<impl Iterator<Item = CodeWord>>,
 ) -> anyhow::Result<Group<CodeWord>> {
-    let mut root_parenthesis = Group::Bracket {
-        processed: false,
-        items: Vec::new(),
-    };
+    let mut root_parenthesis = Group::Bracket(Vec::new());
     while let Some(word) = iter.next() {
         if word.word == "(" {
             let new_par = dismangle_brackets(iter)?;
@@ -646,10 +615,7 @@ fn dismangle_brackets(
         } else if word.word == ")" {
             return Ok(root_parenthesis);
         } else {
-            root_parenthesis.add(Group::Item {
-                processed: false,
-                item: word,
-            });
+            root_parenthesis.add(Group::Unprocessed(word));
         }
     }
     Ok(root_parenthesis)
@@ -665,7 +631,7 @@ fn identify_items(group: &Group<CodeWord>) -> anyhow::Result<Group<Term>> {
         static ref STRING: Regex = Regex::new("\"((?:\\\\\\\"|[^\"])*)\"").unwrap();
         static ref VARIABLE: Regex = Regex::new("(?:\\s*([\\w\\d_]+)\\s*)").unwrap();
         static ref OPERATOR: Regex = Regex::new(
-            "(?:\\s*(\\+\\+|>>>|\\/!\\\\|\\\\\\$|\\$|->|:|>>=|==|=|&&|\\|\\||<<|>>|!=|<=|<|>=|>|\\+|\\-|\\*|\\/|%|&|\\||\\^|!|~|,)?\\s*)"
+            "(?:\\s*(\\|=>|\\+\\+|>>>|\\/!\\\\|\\\\\\$|\\$|->|:|>>=|==|=|&&|\\|\\||<<|>>|!=|<=|<|>=|>|\\+|\\-|\\*|\\/|%|&|\\||\\^|!|~|,)?\\s*)"
         )
         .unwrap();
         static ref KEYWORD: Regex =
@@ -679,17 +645,14 @@ fn identify_items(group: &Group<CodeWord>) -> anyhow::Result<Group<Term>> {
             Regex::new("(?:(?<![\\w_&%$])(yes|no)(?![\\w_&%$]))").unwrap();
     }
     match group {
-        Group::Bracket { items, .. } => {
+        Group::Bracket(items) => {
             let mut chainende = Vec::new();
             for unit in items {
                 chainende.push(identify_items(&unit)?);
             }
-            Ok(Group::Bracket {
-                processed: false,
-                items: chainende,
-            })
+            Ok(Group::Bracket(chainende))
         }
-        Group::Item { item, .. } => {
+        Group::Unprocessed(item) => {
             let line = item.line_number;
             let item = item.word.as_str();
             let float_match = FLOAT.captures(item)?;
@@ -764,11 +727,9 @@ fn identify_items(group: &Group<CodeWord>) -> anyhow::Result<Group<Term>> {
                     line,
                 }));
             };
-            Ok(Group::Item {
-                processed: false,
-                item: term,
-            })
+            Ok(Group::Unprocessed(term))
         }
+        _ => panic!("Are you kidding me"),
     }
 }
 
@@ -782,46 +743,45 @@ pub fn unbracket_term(term: &Term) -> Term {
 
 fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Option<Term>> {
     // Take out first
-    if group.get(index).is_none() || group[index].is_processed() {
+    if group.get(index).is_none() {
         return Ok(None);
     }
     let first = match group[index].clone() {
-        Group::Item { processed: false, item } => {
-            group[index].set_processed();
-            item
-        },
-        Group::Bracket { processed: false, items } => match substitute_terms(&mut group[index], 0)? {
-            Some(term) => Term::Bracket {
-                term: Box::new(term),
-                line: 666,
+        Group::Unprocessed(item) => item,
+        Group::Bracket(_) => match substitute_terms(&mut group[index], 0)? {
+            Some(term) => {
+                let line = term.line();
+                Term::Bracket {
+                    term: Box::new(term),
+                    line,
+                }
             },
             None => Term::None,
         },
-        _ => return Ok(None),
+        Group::Substituted(term) => return Ok(Some(term)),
     };
     let second = substitute_terms(group, index + 1)?;
     let third = substitute_terms(group, index + 2)?;
     let fourth = substitute_terms(group, index + 3)?;
-    //let third = substitute_terms_2(group, index + 2)?;
     let output = match &first {
         Term::Identifier { name, line } => match second {
             Some(Term::DoubleOperatorExpression {
-                operator,
-                left: None,
-                right,
-                line,
-            }) => Term::DoubleOperatorExpression {
+                     operator,
+                     left: None,
+                     right,
+                     line,
+                 }) => Term::DoubleOperatorExpression {
                 operator,
                 left: Some(Box::new(first)),
                 right,
                 line,
             },
             Some(Term::DoubleOperatorExpression {
-                operator,
-                left,
-                right,
-                line,
-            }) => Term::DoubleOperatorExpression {
+                     operator,
+                     left,
+                     right,
+                     line,
+                 }) => Term::DoubleOperatorExpression {
                 operator,
                 left: Some(Box::new(Term::DoubleOperatorExpression {
                     operator: Operator::Apply,
@@ -847,13 +807,13 @@ fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Opt
             bad => return Err(anyhow!("Invalid term {:#?} at line {}", bad, line)),
         },
         Term::Operator { operator, line } => match operator {
-            Operator::Not | Operator::BitwiseNot | Operator::Delegate => match second {
+            Operator::Not | Operator::BitwiseNot | Operator::Delegate | Operator::Scope => match second {
                 Some(Term::DoubleOperatorExpression {
-                    operator: sub_op,
-                    left: sub_left,
-                    right: sub_right,
-                    line: sub_line,
-                }) => Term::DoubleOperatorExpression {
+                         operator: sub_op,
+                         left: sub_left,
+                         right: sub_right,
+                         line: sub_line,
+                     }) => Term::DoubleOperatorExpression {
                     operator: sub_op,
                     left: Some(Box::new(Term::SingleOperatorExpression {
                         operator: *operator,
@@ -883,9 +843,9 @@ fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Opt
             line,
         } => match second {
             Some(Term::Identifier {
-                name,
-                line: next_line,
-            }) => Term::Value {
+                     name,
+                     line: next_line,
+                 }) => Term::Value {
                 value: Data::Signature(Some(Box::new(Variable {
                     name,
                     data: datatype.clone(),
@@ -895,11 +855,11 @@ fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Opt
                 line: *line,
             },
             Some(Term::DoubleOperatorExpression {
-                operator,
-                left,
-                right,
-                line: op_line,
-            }) => match left.unwrap().as_ref().clone() {
+                     operator,
+                     left,
+                     right,
+                     line: op_line,
+                 }) => match left.unwrap().as_ref().clone() {
                 Term::Identifier {
                     name,
                     line: ident_line,
@@ -932,43 +892,52 @@ fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Opt
             }
         },
         Term::Keyword { keyword, line } => match keyword {
-            Keyword::If | Keyword::But => match (&second, &third) {
-                (Some(Term::Bracket { .. }), Some(Term::Bracket { .. })) => Term::If {
-                    condition: Box::new(second.clone().unwrap()),
-                    if_true: Some(Box::new(third.clone().unwrap())),
-                    otherwise: match fourth {
-                        Some(Term::If {
-                            condition,
-                            if_true,
-                            otherwise,
-                            is_but: true,
-                            line,
-                        }) => Some(Box::new(Term::If {
-                            condition,
-                            if_true,
-                            otherwise,
-                            is_but: true,
-                            line,
-                        })),
-                        Some(Term::Otherwise { otherwise, line }) => Some(otherwise),
-                        _ => None,
+            Keyword::If | Keyword::But => {
+                match (&second, &third) {
+                    (Some(Term::Bracket { .. }), Some(Term::Bracket { .. })) => Term::If {
+                        condition: Box::new(second.clone().unwrap()),
+                        if_true: Some(Box::new(third.clone().unwrap())),
+                        otherwise: match fourth {
+                            Some(Term::If {
+                                     condition,
+                                     if_true,
+                                     otherwise,
+                                     is_but: true,
+                                     line,
+                                 }) => Some(Box::new(Term::If {
+                                condition,
+                                if_true,
+                                otherwise,
+                                is_but: true,
+                                line,
+                            })),
+                            Some(Term::Otherwise { otherwise, line }) => Some(otherwise),
+                            _ => None,
+                        },
+                        is_but: if let Keyword::But = keyword {
+                            true
+                        } else {
+                            false
+                        },
+                        line: *line,
                     },
-                    is_but: if let Keyword::But = keyword {
-                        true
-                    } else {
-                        false
-                    },
-                    line: *line,
-                },
-                _ => return Err(anyhow!("Expected condition and branch after if")),
-            },
+                    _ => {
+                        return Err(anyhow!(
+                            SyntaxError {
+                                kind: SyntaxErrorKind::InvalidTerm,
+                                line: *line,
+                            }
+                        ))
+                    }
+                }
+            }
             Keyword::Otherwise => Term::Otherwise {
-                otherwise: Box::new(second.ok_or(anyhow!("Expected term after if"))?),
+                otherwise: Box::new(second.ok_or(anyhow!("Expected term after otherwise"))?),
                 line: *line,
             },
             Keyword::While => Term::While {
-                condition: Box::new(second.ok_or(anyhow!("Expected term after if"))?),
-                body: None,
+                condition: Box::new(second.ok_or(anyhow!("Expected term after while"))?),
+                body: Some(Box::new(third.clone().unwrap())),
                 line: *line,
             },
             _ => {
@@ -980,11 +949,11 @@ fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Opt
         },
         whatever => match second.clone() {
             Some(Term::DoubleOperatorExpression {
-                operator,
-                left,
-                right,
-                line,
-            }) => Term::DoubleOperatorExpression {
+                     operator,
+                     left,
+                     right,
+                     line,
+                 }) => Term::DoubleOperatorExpression {
                 operator,
                 left: Some(Box::new(first)),
                 right,
@@ -993,6 +962,7 @@ fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Opt
             _ => whatever.clone(),
         },
     };
+    group[index] = Group::Substituted(output.clone());
     Ok(Some(output))
 }
 
@@ -1011,33 +981,6 @@ fn substitute_redundant_logic(term: &Term) -> Term {
                 substitute_redundant_logic(inner)
             }
         }
-        Term::Chain { term, next } => {
-            let new_term = substitute_redundant_logic(term.as_ref());
-            let new_next = substitute_redundant_logic(next.as_ref());
-            if let Term::None = new_term {
-                new_next
-            } else {
-                Term::Chain {
-                    term: Box::new(new_term),
-                    next: Box::new(new_next),
-                }
-            }
-        }
-        /*Term::But {
-            condition,
-            if_true,
-            otherwise,
-            line,
-        } => Term::If {
-            condition: Box::new(substitute_redundant_logic(condition.as_ref())),
-            if_true: if_true
-                .clone()
-                .map(|opt| Box::new(substitute_redundant_logic(opt.as_ref()))),
-            otherwise: otherwise
-                .as_ref()
-                .map(|otherwise| Box::new(substitute_redundant_logic(otherwise.as_ref()))),
-            line: *line,
-        },*/
         term => term.map(|t| substitute_redundant_logic(t)),
     }
 }

@@ -170,10 +170,6 @@ impl ProgramContext {
     fn evaluate_term(context: Arc<Mutex<ProgramContext>>, term: &Term) -> anyhow::Result<Data> {
         match term {
             Term::Bracket { term, line } => Self::evaluate_term(context.clone(), &term),
-            Term::Chain { term, next } => {
-                Self::evaluate_term(context.clone(), term.as_ref())?;
-                Self::evaluate_term(context.clone(), next.as_ref())
-            }
             Term::Identifier { name, line } => {
                 let var = Self::get_var(context.clone(), name.as_str(), *line);
                 let val = if var.is_ok() {
@@ -220,6 +216,10 @@ impl ProgramContext {
                         other => Self::evaluate_term(context.clone(), &other)?,
                     };
                     Ok(val)
+                }
+                Operator::Scope => {
+                    let subcontext = ProgramContext::from_procedure(Some(context.clone()), None, term.as_ref().clone());
+                    Self::evaluate(subcontext)
                 }
                 operator => {
                     let val = Self::evaluate_term(context.clone(), term.as_ref())?;
@@ -604,22 +604,8 @@ impl ProgramContext {
                     if !condition {
                         break;
                     }
-                    let _ = Self::evaluate_term(context.clone(), body.as_ref().unwrap())?;
+                    Self::evaluate_term(context.clone(), body.as_ref().unwrap())?;
                 }
-                Ok(Data::Integer(Some(1)))
-            }
-            Term::Command { name, body, line } => {
-                // TODO: get this purged
-                /*let program = ProgramContext::from_procedure(
-                    Some(context.clone()),
-                    None,
-                    body.as_ref().unwrap().clone().as_ref().clone(),
-                );
-                context
-                    .lock()
-                    .unwrap()
-                    .subcommands
-                    .insert(name.clone(), program);*/
                 Ok(Data::Integer(Some(1)))
             }
             Term::Value { value, line } => match value.clone() {

@@ -20,3 +20,19 @@
     select "Cars"
 ]
 go
+
+[
+    let procedure recursive_fibonacci = (integer a) -> if (a < 2) (a) otherwise (recursive_fibonacci (a - 1) + recursive_fibonacci (a - 2))
+    let integer i = 0
+    while (i < 10) |=> [
+        let integer local = recursive_fibonacci i
+        if (local == 8) [
+            message "YAAASSSSS"
+        ] but (i == 2) [
+            message "I is 2"
+            message "I love YeSQL"
+        ] otherwise (message local)
+        i = i + 1
+    ]
+]
+go
