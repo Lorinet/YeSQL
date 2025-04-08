@@ -21,7 +21,7 @@ use crate::suggestions::TokenSuggestions;
 const COMMAND_COLOR: Color = (Color::Magenta);
 const TEXT_COLOR: Color = (Color::Blue);
 const SUGGESTION_COLOR: Color = (Color::White);
-const PROMPT_COLOR: Color = (Color::Cyan);
+const PROMPT_COLOR: Color = (Color::Green);
 
 /// Holds information about terminal window and current input prompt
 pub struct Console {
@@ -106,6 +106,13 @@ impl Console {
         ////enable_raw_mode().unwrap();
         ////execute!(stdout(), DisableLineWrap).unwrap();
         self.stdout = Box::new(stdout());
+    }
+
+    pub fn prompt(&mut self, text: &str) {
+        self.into_dumb_mode();
+        print!("{}", SetForegroundColor(PROMPT_COLOR));
+        print!("{}", text);
+        self.into_smart_mode();
     }
 
     /// Clears currently displayed input suggestion

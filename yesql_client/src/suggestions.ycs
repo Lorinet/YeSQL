@@ -7,6 +7,8 @@ delete_$db_objects/db_objects.ycs
 drop_$db_objects/db_objects.ycs
 alter_$db_objects/db_objects.ycs
 add_$db_objects/db_objects.ycs
+get_databases
+get_tables
 select
 int
 float
