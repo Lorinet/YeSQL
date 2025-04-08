@@ -10,6 +10,7 @@ use crate::history::History;
 use crate::suggestions::TokenSuggestions;
 use std::fs::File;
 use std::env;
+use yesql_server;
 
 fn main() -> anyhow::Result<()> {
     println!("YeSQL Client");
@@ -36,10 +37,10 @@ fn main() -> anyhow::Result<()> {
     let mut file = File::open(suggestion_file)?;
     let reader = BufReader::new(&mut file);
 
-    let current_folder = Path::new(".");
+    let current_folder = env::current_dir()?;
     let mut history = History::new(None);
     //let mut root_suggestions = TokenSuggestions::default();
-    let mut root_suggestions = TokenSuggestions::from_file(current_folder, suggestion_file)?;
+    let root_suggestions = TokenSuggestions::from_file(&current_folder, suggestion_file)?;
     let mut console = Console::new();
     let reader = BufReader::new(file);
 
@@ -58,8 +59,9 @@ fn main() -> anyhow::Result<()> {
             query += &input;
             query += "\n";
         };
-        let respo = ureq::post("http://localhost:1234/query").header("content-type", "text/plain").send(query).map(|mut respo| respo.body_mut().read_to_string())??;
-        println!("{}", respo);
+        let respo = ureq::post("http://localhost:1234/query").header("content-type", "text/plain").send(query).map(|mut respo| respo.body_mut().read_to_vec())??;
+        let respo_de = serde_cbor::from_slice::<Result<yesql_server::database::data::Data, serde_error::Error>>(&respo)?;
+        println!("{:#?}", respo_de);
     }
     //Ok(())
 }

@@ -11,3 +11,6 @@ walkdir = "2.5.0"
 strip-ansi-escapes = "0.2"
 terminal_size = "0.2"
 crossterm = "0.28.1"
+serde_cbor = "0.11.2"
+serde-error = "0.1.3"
+yesql_server = { path = "../yesql_server" }

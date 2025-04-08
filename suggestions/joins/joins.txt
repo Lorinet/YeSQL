@@ -1,5 +1,0 @@
-left
-right
-inner
-outer
-cross
