@@ -1,0 +1,17 @@
+int
+float
+double
+decimal
+varchar
+char
+enum
+string
+date
+datetime
+timestamp
+time
+boolean
+bool
+blob
+bytea
+varbinary

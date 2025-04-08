@@ -1,0 +1,42 @@
+database
+table
+view
+index
+create_$db_objects/db_objects.ycs
+delete_$db_objects/db_objects.ycs
+drop_$db_objects/db_objects.ycs
+alter_$db_objects/db_objects.ycs
+add_$db_objects/db_objects.ycs
+select
+int
+float
+double
+decimal
+varchar
+char
+enum
+string
+date
+datetime
+timestamp
+time
+boolean
+bool
+blob
+bytea
+varbinary
+where
+like
+between
+in
+not in
+is null
+is not null
+count
+sum
+avg
+min
+max
+group by
+order by
+having
