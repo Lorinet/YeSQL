@@ -83,6 +83,10 @@ impl Default for ProgramContext {
 }
 
 impl ProgramContext {
+    pub fn set_command(&mut self, command: ProgramType) {
+        self.command = command;
+    }
+
     /// Creates a shell program context from a script code tree
     pub fn from_procedure(
         context: Option<Arc<Mutex<ProgramContext>>>,
@@ -803,8 +807,10 @@ pub fn format_string(context: Arc<Mutex<ProgramContext>>, command: &str, line: u
 }
 
 /// Runs a shell script from file path
-pub fn run_script(script: &str) -> anyhow::Result<Data> {
-    let code_tree = dismangle_script(script)?;
-    let prog = ProgramContext::from_procedure(None, None, code_tree);
-    ProgramContext::evaluate(prog)
+pub fn run_query(context: Arc<Mutex<ProgramContext>>, query: &str) -> anyhow::Result<Data> {
+    let code_tree = dismangle_script(query)?;
+    let mut context_lock = context.lock().unwrap();
+    context_lock.set_command(ProgramType::Script(code_tree));
+    drop(context_lock);
+    ProgramContext::evaluate(context.clone())
 }
