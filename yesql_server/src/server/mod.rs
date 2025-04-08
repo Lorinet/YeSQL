@@ -2,23 +2,14 @@ pub mod http;
 pub mod threadpool;
 
 use anyhow::anyhow;
-use log::{error, info, warn};
+use log::{error, info};
 use once_cell::sync::Lazy;
-use std::{collections::BTreeMap, env};
-use std::fs::File;
-use std::path::PathBuf;
+use std::collections::BTreeMap;
 use std::{
-    collections::HashMap,
-    error::Error,
-    fs,
-    io::{prelude::*, BufReader},
+    io::prelude::*,
     net::{TcpListener, TcpStream},
-    sync::*,
-    thread,
-    time::Duration,
 };
-use crate::script;
-use self::http::{HttpError, ParameterValue};
+use crate::{database, script};
 
 static CONTENT_TYPES: Lazy<BTreeMap<&str, &str>> = Lazy::new(|| {
     BTreeMap::from([
@@ -70,19 +61,16 @@ fn handle_connection(mut stream: TcpStream) -> anyhow::Result<()> {
 
     
     if request_type == "query" {
-        match serve_query(request.body) {
-            Err(error) => {
-                error_response(&mut stream, &error.to_string(), Some(error.backtrace().to_string()))?;
-            }
-            Ok(content) => {
-                respond(
-                    &mut stream,
-                    200,
-                    *CONTENT_TYPES.get("json").unwrap(),
-                    content.as_slice(),
-                )?;
-            }
-        }
+        let res = serve_query(request.body).map_err(|err| serde_error::Error::new(&*err));
+        let js = serde_cbor::to_vec(&res)?;
+        let bin = serde_cbor::ser::to_vec(&res)?;
+        //println!("Binary: {:?}\nString: {}", bin, unsafe {str::from_utf8_unchecked(&bin)});
+        respond(
+            &mut stream,
+            200,
+            *CONTENT_TYPES.get("json").unwrap(),
+            js.as_slice(),
+        )?;
     } else {
         error_response(
             &mut stream,
@@ -93,11 +81,12 @@ fn handle_connection(mut stream: TcpStream) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn serve_query(body: Option<Vec<u8>>) -> anyhow::Result<Vec<u8>> {
+fn serve_query(body: Option<Vec<u8>>) -> anyhow::Result<database::data::Data> {
     if let Some(body) = body {
         let query = String::from_utf8(body)?;
-        let result = script::executor::run_script(query.as_str())?;
-        Ok(serde_json::to_vec(&result)?)
+        let result = script::executor::run_script(query.as_str());
+        info!("Query complete: {:?}", result);
+        result
     } else {
         Err(anyhow!("Invalid request: Body missing"))
     }
@@ -118,15 +107,6 @@ fn error_response(
             backtrace.or(Some(String::new())).unwrap()
         )
         .as_bytes(),
-    )
-}
-
-fn success_response(stream: &mut TcpStream) -> anyhow::Result<()> {
-    respond(
-        stream,
-        200,
-        *CONTENT_TYPES.get("json").unwrap(),
-        &[],
     )
 }
 

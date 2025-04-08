@@ -1,41 +1,100 @@
-pub mod data_store;
+pub mod data;
 
-use crate::script::dismangler;
+use crate::database::data::{Attributes, Data, Variable};
 use anyhow::anyhow;
 use lazy_static::lazy_static;
-use mongodb::bson::DateTime;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use crate::database::data_store::DATA_FOLDER;
 
-type Index = u64;
+type ID = u64;
+type Row = Vec<Data>;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+lazy_static! {
+    pub static ref DATA_FOLDER: PathBuf = PathBuf::from("data");
+    pub static ref LOADED_DATABASES: Arc<Mutex<BTreeMap<String, Database>>> =
+        Arc::new(Mutex::new(BTreeMap::new()));
+}
+
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Database {
-    pub id: Index,
+    id_handout: ID,
+    #[serde(skip)]
+    record_file: Option<canopydb::Database>,
     pub name: String,
     pub tables: Vec<Table>,
 }
 
 impl Database {
+    pub fn new(path: &Path) -> anyhow::Result<Database> {
+        let obj_path = path.join("dbo");
+        if path.exists() {
+            return Err(anyhow!("Database already exists"));
+        }
+        fs::create_dir_all(&obj_path)?;
+        let db = Database {
+            id_handout: 0,
+            record_file: Some(canopydb::Database::new(&obj_path)?),
+            name: path
+                .file_name()
+                .ok_or(anyhow!("Invalid database path"))?
+                .to_str()
+                .unwrap()
+                .to_string(),
+            tables: Vec::new(),
+        };
+        let tx = db.record_file.as_ref().unwrap().begin_write()?;
+        {
+            let tree = tx.get_or_create_tree("data".as_bytes())?;
+        }
+        tx.commit()?;
+        db.record_file.as_ref().unwrap().sync()?;
+        db.save()?;
+        Ok(db)
+    }
+
+    pub fn load(path: &Path) -> anyhow::Result<Database> {
+        let mut db = serde_cbor::from_slice::<Database>(&fs::read(
+            &path
+                .join(&path.file_name().ok_or(anyhow!("Database not found"))?)
+                .with_added_extension("ysd"),
+        )?)?;
+        let obj_path = path.join("dbo");
+        fs::create_dir_all(&obj_path)?;
+        db.record_file = Some(canopydb::Database::new(&obj_path)?);
+        Ok(db)
+    }
+
+    pub fn unload(self) -> anyhow::Result<()> {
+        self.record_file.unwrap().sync()?;
+        Ok(())
+    }
+
     pub fn reload(&mut self) -> anyhow::Result<()> {
-        let file = DATA_FOLDER.join(self.name.to_string() + ".ysd");
+        let file = DATA_FOLDER
+            .join(self.name.clone())
+            .join(self.name.to_string() + ".ysd");
         let buffer = fs::read(&file)?;
-        *self = serde_json::from_slice(&buffer)?;
+        *self = serde_cbor::from_slice(&buffer)?;
         Ok(())
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
-        let file = DATA_FOLDER.join(self.name.to_string() + ".ysd");
-        fs::write(&file, serde_json::to_vec(&self)?)?;
+        let file = DATA_FOLDER
+            .join(self.name.clone())
+            .join(self.name.to_string() + ".ysd");
+        fs::write(&file, serde_cbor::to_vec(&self)?)?;
         Ok(())
     }
 
-    pub fn get_table(&mut self, name: &str) -> anyhow::Result<&Table> {
-        self.reload()?;
+    pub fn get_tables(&self) -> anyhow::Result<Vec<&Table>> {
+        Ok(self.tables.iter().collect())
+    }
+
+    pub fn get_table(&self, name: &str) -> anyhow::Result<&Table> {
+        //self.reload()?;
         if let Some(table) = self.tables.iter().find(|t| t.name == name) {
             Ok(table)
         } else {
@@ -44,192 +103,291 @@ impl Database {
     }
 
     pub fn create_table(&mut self, table: Table) -> anyhow::Result<()> {
-        self.tables.push(table);
+        if self.tables.iter().find(|t| t.name == table.name).is_some() {
+            return Err(anyhow!("Table {} already exists", table.name));
+        }
+        self.tables.push(table.clone());
+        let tx = self.record_file.as_ref().unwrap().begin_write()?;
+        {
+            let tree =
+                tx.get_or_create_tree((String::from("table_") + table.name.as_str()).as_bytes())?;
+        }
+        tx.commit()?;
+        self.record_file.as_ref().unwrap().sync()?;
         self.save()?;
         Ok(())
     }
 
-    pub fn delete_table(&mut self, name: &str) -> anyhow::Result<()> {
-        self.reload()?;
-        self.tables.retain(|t| t.name != name);
+    pub fn delete_table(&mut self, name: &str, check_empty: bool) -> anyhow::Result<()> {
+        let table = self
+            .tables
+            .iter()
+            .find(|t| t.name == name)
+            .ok_or(anyhow!("Table {} not found", name))?
+            .clone();
+        let tx = self.record_file.as_ref().unwrap().begin_write()?;
+        {
+            let table_tree_name = (if table.index_to.is_some() {
+                String::from("index_")
+            } else {
+                String::from("table_")
+            }) + &table.name;
+            let table_tree =
+                tx.get_or_create_tree(table_tree_name.as_bytes())?;
+            if check_empty && !table_tree.is_empty() {
+                return Err(anyhow!("Table {} still has records in it!", table.name));
+            }
+            if let Some(parent) = table.index_to.as_ref() {
+                let mut parent = self.get_table(parent)?.clone();
+                parent.indexes.retain(|ix| ix != name);
+                self.modify_table(parent)?;
+            }
+            for index in table.indexes.iter() {
+                self.delete_table(index, false)?;
+            }
+            self.tables.retain(|t| t.name != name);
+            tx.delete_tree((String::from("table_") + table.name.as_str()).as_bytes())?;
+        }
+        tx.commit()?;
+        self.record_file.as_ref().unwrap().sync()?;
         self.save()?;
         Ok(())
     }
 
-    
+    pub fn modify_table(&mut self, table: Table) -> anyhow::Result<()> {
+        let table_mut = self
+            .tables
+            .iter_mut()
+            .find(|t| t.name == table.name)
+            .ok_or(anyhow!("Table {} not found", table.name))?;
+        *table_mut = table;
+        self.record_file.as_ref().unwrap().sync()?;
+        self.save()?;
+        Ok(())
+    }
+
+    pub fn insert(&mut self, table: &str, values: Vec<Row>) -> anyhow::Result<()> {
+        //self.reload()?;
+        let table = self
+            .tables
+            .iter()
+            .find(|t| t.name == table)
+            .ok_or(anyhow!("Table {} not found", table))?;
+        let primary_key_index = table
+            .primary_key
+            .clone()
+            .map(|key_id| table.columns.iter().position(|col| col.id == key_id))
+            .flatten();
+        let tx = self.record_file.as_mut().unwrap().begin_write()?;
+        {
+            let mut table_tree =
+                tx.get_or_create_tree((String::from("table_") + table.name.as_str()).as_bytes())?;
+            let mut rows_tree = tx.get_or_create_tree("data".as_bytes())?;
+            let mut indexes_trees = Vec::new();
+            for index_name in table.indexes.iter() {
+                let index_tab = self.get_table(&index_name)?;
+                let index_key_meta = index_tab.columns[0].signature.attributes.clone();
+                let index_key_index = {
+                    let (index_target, index_column_id) = index_key_meta
+                        .reference
+                        .ok_or(anyhow!("Invalid index table {}", index_name))?;
+                    if index_target != table.name {
+                        return Err(anyhow!(
+                            "Index table {} does not refer to {}",
+                            index_name,
+                            table.name
+                        ));
+                    }
+                    table
+                        .columns
+                        .iter()
+                        .position(|col| col.id == index_column_id)
+                        .ok_or(anyhow!(
+                            "Cannot find column {} in {}",
+                            index_column_id,
+                            table.name
+                        ))?
+                };
+                let index_tree = tx.get_or_create_tree(
+                    (String::from("index_") + index_name.as_str()).as_bytes(),
+                )?;
+                indexes_trees.push((index_key_index, index_tree));
+            }
+            for value in values {
+                let bson = serde_cbor::to_vec(&value)?;
+                let row_id = self.create_id();
+                let key = match primary_key_index {
+                    Some(primary_key) => serde_cbor::to_vec(&value[primary_key])?,
+                    None => row_id.to_be_bytes().to_vec(),
+                };
+                let row_id_bytes = row_id.to_be_bytes();
+                table_tree.insert(&key, &row_id_bytes)?;
+                rows_tree.insert(&row_id_bytes, &bson)?;
+                for (index_key_index, index_tree) in indexes_trees.iter_mut() {
+                    index_tree.insert(
+                        &serde_cbor::to_vec(&value[*index_key_index])?,
+                        &row_id_bytes,
+                    )?;
+                }
+            }
+        }
+        tx.commit()?;
+        self.record_file.as_mut().unwrap().sync()?;
+        self.save()?;
+        Ok(())
+    }
+
+    pub fn select(&mut self, table: &str) -> anyhow::Result<Vec<Row>> {
+        //self.reload()?;
+        let table = self
+            .tables
+            .iter()
+            .find(|t| t.name == table)
+            .ok_or(anyhow!("Table {} not found", table))?;
+        let mut results = Vec::new();
+        let tx = self.record_file.as_mut().unwrap().begin_read()?;
+        {
+            let table_tree = tx
+                .get_tree((String::from("table_") + table.name.as_str()).as_bytes())?
+                .ok_or(anyhow!("Table records not found"))?;
+            let rows_tree = tx
+                .get_tree("data".as_bytes())?
+                .ok_or(anyhow!("Table records not found"))?;
+            for key in table_tree.iter()? {
+                results.push(serde_cbor::from_slice::<Row>(
+                    rows_tree.get(key?.1.as_ref())?.unwrap().as_ref(),
+                )?)
+            }
+        }
+        self.record_file.as_mut().unwrap().sync()?;
+        self.save()?;
+        Ok(results)
+    }
+
+    pub fn update_indexes(&mut self, table: &str) -> anyhow::Result<()> {
+        let table = self
+            .tables
+            .iter()
+            .find(|t| t.name == table)
+            .ok_or(anyhow!("Table {} not found", table))?;
+        let tx = self.record_file.as_mut().unwrap().begin_write()?;
+        {
+            let mut table_tree =
+                tx.get_or_create_tree((String::from("table_") + table.name.as_str()).as_bytes())?;
+            let mut rows_tree = tx.get_or_create_tree("data".as_bytes())?;
+            let mut indexes_trees = Vec::new();
+            for index_name in table.indexes.iter() {
+                let index_tab = self.get_table(&index_name)?;
+                let index_key_meta = index_tab.columns[0].signature.attributes.clone();
+                let index_key_index = {
+                    let (index_target, index_column_id) = index_key_meta
+                        .reference
+                        .ok_or(anyhow!("Invalid index table {}", index_name))?;
+                    if index_target != table.name {
+                        return Err(anyhow!(
+                            "Index table {} does not refer to {}, but instead to {}",
+                            index_name,
+                            table.name,
+                            index_target
+                        ));
+                    }
+                    table
+                        .columns
+                        .iter()
+                        .position(|col| col.id == index_column_id)
+                        .ok_or(anyhow!(
+                            "Cannot find column {} in {}",
+                            index_column_id,
+                            table.name
+                        ))?
+                };
+                let index_tree = tx.get_or_create_tree(
+                    (String::from("index_") + index_name.as_str()).as_bytes(),
+                )?;
+                indexes_trees.push((index_key_index, index_tree));
+            }
+            for row in table_tree.iter()? {
+                let row = row?;
+                let row_id = row.1.as_ref();
+                let row_data = serde_cbor::from_slice::<Row>(
+                    rows_tree
+                        .get(row_id)?
+                        .ok_or(anyhow!(
+                            "Row ID does not match any records in table {}",
+                            table.name
+                        ))?
+                        .as_ref(),
+                )?;
+                for (index_key_index, index_tree) in indexes_trees.iter_mut() {
+                    index_tree.insert(&serde_cbor::to_vec(&row_data[*index_key_index])?, row_id)?;
+                }
+            }
+        }
+        tx.commit()?;
+        self.record_file.as_mut().unwrap().sync()?;
+        self.save()?;
+        Ok(())
+    }
+
+    pub fn dump(&mut self) -> anyhow::Result<()> {
+        {
+            let tx = self.record_file.as_mut().unwrap().begin_read()?;
+            let rows_tree = tx
+                .get_tree("data".as_bytes())?
+                .ok_or(anyhow!("Table records not found"))?;
+            for table in self.tables.iter() {
+                println!("TABLE {}:", table.name);
+                let table_tree_name = (if table.index_to.is_some() {
+                    String::from("index_")
+                } else {
+                    String::from("table_")
+                }) + &table.name;
+                let table_tree = tx
+                    .get_tree(table_tree_name.as_bytes())?
+                    .ok_or(anyhow!("Table records not found"))?;
+                for key in table_tree.iter()? {
+                    let key = key?;
+                    if table.primary_key.is_some() {
+                        print!("{:?}", serde_cbor::from_slice::<Data>(key.0.as_ref())?);
+                    } else {
+                        print!("{}", ID::from_be_bytes(key.0.as_ref().try_into()?));
+                    }
+                    print!("  ===>  {}", ID::from_be_bytes(key.1.as_ref().try_into()?));
+                    println!();
+                }
+            }
+            println!("\nRAW DATA:");
+            for row in rows_tree.iter()? {
+                let row = row?;
+                let row_id = ID::from_be_bytes(row.0.as_ref().try_into()?);
+                let row_data = serde_cbor::from_slice::<Row>(row.1.as_ref())?;
+                println!("{}: {:?}", row_id, row_data);
+            }
+        }
+        self.record_file.as_mut().unwrap().sync()?;
+        self.save()?;
+        Ok(())
+    }
+
+    pub fn create_id(&mut self) -> ID {
+        self.id_handout += 1;
+        self.id_handout
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Table {
-    pub id: Index,
     pub name: String,
-    pub primary_key: Option<Index>,
+    pub index_to: Option<String>,
+    pub primary_key: Option<ID>,
     pub columns: Vec<Column>,
+    pub indexes: Vec<String>,
 }
+
+impl Table {}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Column {
-    pub id: Index,
-    pub name: String,
-    pub data_type: Data,
-    pub nullable: bool,
-    pub foreign_key: Option<Index>,
-}
-
-#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
-pub enum Data {
-    String(Option<String>),
-    Integer(Option<i64>),
-    Float(Option<f64>),
-    Boolean(Option<bool>),
-    DateTime(Option<DateTime>),
-    Array {
-        prototype: Box<Data>,
-        value: Option<Vec<Box<Data>>>,
-    },
-}
-
-impl TryFrom<&str> for Data {
-    type Error = dismangler::SyntaxErrorKind;
-    fn try_from(value: &str) -> Result<Self, dismangler::SyntaxErrorKind> {
-        match value {
-            "string" => Ok(Data::String(None)),
-            "integer" => Ok(Data::Integer(None)),
-            "float" => Ok(Data::Float(None)),
-            "boolean" => Ok(Data::Boolean(None)),
-            "datetime" => Ok(Data::DateTime(None)),
-            "string()" => Ok(Data::Array {
-                prototype: Box::new(Data::String(None)),
-                value: None,
-            }),
-            "integer()" => Ok(Data::Array {
-                prototype: Box::new(Data::Integer(None)),
-                value: None,
-            }),
-            "float()" => Ok(Data::Array {
-                prototype: Box::new(Data::Float(None)),
-                value: None,
-            }),
-            "boolean()" => Ok(Data::Array {
-                prototype: Box::new(Data::Boolean(None)),
-                value: None,
-            }),
-            "datetime()" => Ok(Data::Array {
-                prototype: Box::new(Data::DateTime(None)),
-                value: None,
-            }),
-            _ => Err(dismangler::SyntaxErrorKind::InvalidTerm),
-        }
-    }
-}
-
-impl Data {
-    /// Tries to cast the value to the type of the reference, returns None if it fails
-    pub fn try_cast(reference: &Data, value: &Data) -> Option<Data> {
-        match reference {
-            Self::String(_) => Some(Self::String(value.as_string())),
-            Self::Integer(_) => value.as_i64().map(|val| Self::Integer(Some(val))),
-            Self::Float(_) => value.as_f64().map(|val| Self::Float(Some(val))),
-            Self::Boolean(_) => value.as_bool().map(|val| Self::Boolean(Some(val))),
-            Self::DateTime(_) => value.as_date_time().map(|val| Self::DateTime(Some(val))),
-            Self::Array {
-                prototype: to_prototype,
-                value: to_value,
-            } => {
-                if let Data::Array {
-                    prototype: from_prototype,
-                    value: from_value,
-                } = value
-                {
-                    if let Some(_) = Self::try_cast(to_prototype, from_prototype) {
-                        Some(Self::Array {
-                            prototype: to_prototype.clone(),
-                            value: from_value.clone().map(|vec| {
-                                vec.clone()
-                                    .iter()
-                                    .map(|bx| {
-                                        Box::new(Self::try_cast(to_prototype, bx.as_ref()).unwrap())
-                                    })
-                                    .collect()
-                            }),
-                        })
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
-        }
-    }
-
-    /// Casts value to string
-    pub fn as_string(&self) -> Option<String> {
-        match self {
-            Data::String(str) => str.clone(),
-            Data::Integer(int) => int.map(|a| a.to_string()),
-            Data::Float(flt) => flt.map(|a| a.to_string()),
-            Data::Boolean(bool) => bool.map(|a| a.to_string()),
-            Data::DateTime(dtm) => dtm.map(|a| a.to_string()),
-            Data::Array { value, .. } => Some(format!("{:?}", value.as_ref().unwrap())),
-        }
-    }
-
-    /// Tries to cast value to bool, returns None if fails
-    pub fn as_bool(&self) -> Option<bool> {
-        match self {
-            Data::String(str) => str.clone().map(|a| a.parse::<bool>().ok()).flatten(),
-            Data::Integer(int) => int.map(|a| a != 0),
-            Data::Float(flt) => flt.map(|a| a != 0.0),
-            Data::Boolean(bool) => bool.clone(),
-            Data::DateTime(_) => None,
-            Data::Array { value, .. } => None,
-        }
-    }
-
-    /// Tries to cast value to i64, returns None if fails
-    pub fn as_i64(&self) -> Option<i64> {
-        match self {
-            Data::String(str) => str.clone().map(|a| a.parse::<i64>().ok()).flatten(),
-            Data::Integer(int) => int.clone(),
-            Data::Float(flt) => flt.map(|a| a as i64),
-            Data::Boolean(bool) => bool.map(|a| if a { 1 } else { 0 }),
-            Data::DateTime(dtm) => dtm.map(|a| a.timestamp_millis()),
-            Data::Array { value, .. } => None,
-        }
-    }
-
-    /// Tries to cast value to f64, returns None if fails
-    pub fn as_f64(&self) -> Option<f64> {
-        match self {
-            Data::String(str) => str.clone().map(|a| a.parse::<f64>().ok()).flatten(),
-            Data::Integer(int) => int.map(|a| f64::from(a as i32)),
-            Data::Float(flt) => flt.clone(),
-            Data::Boolean(bool) => bool.map(|a| if a { 1.0 } else { 0.0 }),
-            Data::DateTime(dtm) => dtm.map(|a| f64::from(a.timestamp_millis() as i32)),
-            Data::Array { value, .. } => None,
-        }
-    }
-
-    /// Tries to cast value to datetime, returns None if fails
-    pub fn as_date_time(&self) -> Option<DateTime> {
-        match self {
-            Data::String(str) => str
-                .clone()
-                .map(|a| DateTime::parse_rfc3339_str(a.as_str()).ok())
-                .flatten(),
-            Data::Integer(int) => int.map(|a| DateTime::from_millis(a)),
-            Data::Float(flt) => flt.map(|a| DateTime::from_millis(a as i64)),
-            Data::Boolean(bool) => None,
-            Data::DateTime(dtm) => dtm.clone(),
-            Data::Array { value, .. } => None,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Variable {
-    pub name: String,
-    pub data: Data,
-    pub nullable: bool,
+    pub id: ID,
+    pub signature: Variable,
 }
