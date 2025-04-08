@@ -342,6 +342,7 @@ impl Console {
 
         print!("{}", SetForegroundColor(COMMAND_COLOR));
         let mut end_line = false;
+        enable_raw_mode().unwrap();
 
         //for key in io::stdin().keys() {
         loop{
@@ -442,6 +443,7 @@ impl Console {
         }
         history.push(self.input.as_str());
         execute!(self.stdout, ResetColor).unwrap();
+        disable_raw_mode().unwrap();
         self.flush();
         self.input.clone()
     }
