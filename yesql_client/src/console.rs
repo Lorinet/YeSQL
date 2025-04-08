@@ -32,6 +32,8 @@ pub struct Console {
     input: String,
     tokens: Vec<usize>,
     error_state: bool,
+    start_x: u16,
+    start_y: u16,
 }
 
 impl Default for Console {
@@ -49,6 +51,8 @@ impl Default for Console {
             input: String::new(),
             tokens: Vec::new(),
             error_state: false,
+            start_x: x,
+            start_y: y,
         }
     }
 }
@@ -278,13 +282,13 @@ impl Console {
         let (width, _) = terminal_size::terminal_size().unwrap();
 
         if let Ok((mut x, mut y)) = cursor::position() {
-            let visual_len = self.input.len() as u16 % width.0;
-                let lines = self.input.len() as u16 / width.0;
-                y += lines;
-                x = visual_len;
+            let visual_len = (self.start_x + self.input.len() as u16) % width.0;
+            let lines = self.start_y + (self.start_x + self.input.len() as u16) as u16 / width.0;
+            y += lines;
+            x = visual_len;
 
-                /// Move cursor to calculated position
-                execute!(stdout(), MoveTo(x + 2, y)).unwrap();
+            /// Move cursor to calculated position
+            execute!(stdout(), MoveTo(x, y)).unwrap();
             }
         self.change_suggestion("");
     }
@@ -301,9 +305,13 @@ impl Console {
                     print!("\r");
                 }
                 print!("{}", character);
+                stdout().flush().unwrap();
+
                 if let Ok((xnow, ynow)) = cursor::position() {
                     if xnow > width.0 || (xnow == xprev && xnow == width.0) {
                         print!("\r\n");
+                        stdout().flush().unwrap();
+
                         let ynow = cursor::position().unwrap().1;
                         if yprev == height.0 as u16 && ynow == height.0 as u16 {
                             new_lines += 1;
@@ -346,6 +354,10 @@ impl Console {
 
         let mut history_trie = None;
         let mut history_iter = None;
+
+        let (x, y) = position().expect("Cannot detect cursor position");
+        self.start_x = x;
+        self.start_y = y;
 
         print!("{}", SetForegroundColor(COMMAND_COLOR));
         let mut end_line = false;
