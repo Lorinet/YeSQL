@@ -29,22 +29,6 @@ fn main() -> anyhow::Result<()> {
 
     let suggestion_file = Path::new("suggestions/suggestions.ycs");
 
-    match env::current_dir() {
-        Ok(path) => println!("Current directory: {}", path.display()),
-        Err(e) => println!("Error getting current directory: {}", e),
-    }
-
-    if suggestion_file.exists() {
-        println!("File exists.");
-    } else {
-        println!("File does not exist.");
-    }
-
-    match File::open(suggestion_file) {
-        Ok(_) => println!("File exists and can be opened."),
-        Err(err) => println!("Cannot open file: {}", err),
-    }
-
     let mut file = File::open(suggestion_file)?;
     let reader = BufReader::new(&mut file);
 
@@ -55,7 +39,7 @@ fn main() -> anyhow::Result<()> {
     let mut console = Console::new();
     let reader = BufReader::new(file);
     loop {
-        let mut query = String::new();
+        let mut query = String::from("[\n");
         loop {
             console.prompt(format!("{}> ", ip).as_str());
             io::stdout().flush()?;
@@ -69,9 +53,8 @@ fn main() -> anyhow::Result<()> {
             query += &input;
             query += "\n";
         };
-        // let respo = ureq::post("http://localhost:1234/query").header("content-type", "text/plain").send(query).map(|mut respo| respo.body_mut().read_to_vec())??;
-        // let respo_de = serde_cbor::from_slice::<Result<yesql_server::database::data::Data, serde_error::Error>>(&respo)?;
-        // println!("{:#?}", respo_de);
+        query += "]";
+
         let mut query_bytes = query.as_bytes().to_vec();
         query_bytes.push(b'\0');
         stream.write_all(&query_bytes)?;
