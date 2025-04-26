@@ -17,6 +17,8 @@ use crossterm::terminal::DisableLineWrap;
 use trie::{Trie, TrieIterator};
 use crate::history::{ForwardBackwardIterator, History, HistoryIterator};
 use crate::suggestions::TokenSuggestions;
+use crate::yesql_server::database::data::{Data};
+use prettytable::{Table, Row, Cell};
 
 const COMMAND_COLOR: Color = (Color::Magenta);
 const TEXT_COLOR: Color = (Color::Blue);
@@ -395,6 +397,13 @@ impl Console {
                             KeyCode::Right => {
                                 self.advance_suggestion(&root_suggestions, &suggestions_trie, &mut suggestions_iter);
                             }
+                            KeyCode::Left => {
+                                if let Ok((x, y)) = cursor::position() {
+                                    if x > 0 {
+                                        execute!(stdout(), MoveLeft(1)).unwrap();
+                                    }
+                                }
+                            }
                             KeyCode::Up => {
                                 if history_trie.is_none() {
                                     history_trie = Some(history.subtrie_slice(self.input.as_str()));
@@ -467,4 +476,38 @@ impl Console {
         self.input.clone()
     }
 
+}
+pub fn print_data_as_table(data: Data) {
+    /// If the data is a List with Some rows
+    if let Data::List(Some(rows)) = data {
+        if rows.is_empty() {
+            println!("(no rows)");
+            return;
+        }
+
+        let mut table = Table::new();
+
+        /// Iterate over each row in the list
+        for row in rows.iter() {
+            if let Data::List(Some(inner_list)) = row {
+                let mut cells = vec![];
+
+                /// Iterate over each element in the inner list (row's columns)
+                for item in inner_list.iter() {
+                    match item {
+                        Data::Integer(Some(i)) => cells.push(Cell::new(&i.to_string())),
+                        Data::String(Some(s)) => cells.push(Cell::new(&s)),
+                        Data::Float(Some(f)) => cells.push(Cell::new(&f.to_string())),
+                        Data::Logical(Some(l)) => cells.push(Cell::new(&l.to_string())),
+                        Data::DateTime(Some(d)) => cells.push(Cell::new(&d.to_string())),
+                        _ => cells.push(Cell::new("")), // For any other types, just add an empty cell
+                    }
+                }
+                table.add_row(Row::new(cells));
+            }
+        }
+        table.printstd();
+    } else {
+        println!("Unexpected data format: {:#?}", data);
+    }
 }

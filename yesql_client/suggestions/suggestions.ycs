@@ -5,9 +5,11 @@ create_table
 delete_table
 create_database
 delete_database
+use_database
 create_index
 delete_index
 select
+dump
 integer
 float
 string

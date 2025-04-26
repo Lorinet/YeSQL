@@ -9,7 +9,9 @@ alter_$db_objects/db_objects.ycs
 add_$db_objects/db_objects.ycs
 get_databases
 get_tables
+use_database
 select
+dump
 int
 float
 double

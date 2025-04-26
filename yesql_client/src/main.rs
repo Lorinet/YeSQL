@@ -13,6 +13,7 @@ use std::fs::File;
 use std::env;
 use yesql_server;
 use yesql_server::database::data::Data;
+use crate::console::print_data_as_table;
 
 fn main() -> anyhow::Result<()> {
     let args = env::args().collect::<Vec<_>>();
@@ -65,7 +66,13 @@ fn main() -> anyhow::Result<()> {
         let mut response = vec![0; length as usize];
         stream.read_exact(&mut response)?;
         let response_data = serde_cbor::from_slice::<Result<Data, serde_error::Error>>(&response)?;
-        println!("{:#?}", response_data);
+        // println!("{:#?}", response_data);
+
+        match response_data {
+            Ok(data) => print_data_as_table(data),
+            Err(err) => println!("Error: {:?}", err),
+
+        }
     }
     //Ok(())
 }

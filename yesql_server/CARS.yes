@@ -10,7 +10,7 @@
     insert ("Cars", ("id": 3, "name": "BMW", "price": 1212.12))
     insert ("Cars", ("id": 6, "name": "Bentley Continental GT", "price": 1123443.22))
     #create_index ("CarsByName", "Cars", "name")
-    insert ("Cars", ("id": 2, "name": "Skoda Octavia", "price": 750.99))
+    insert ("Cars", ("id": 2, "name": "Skoda Octavia", "price": "'750.99))
     insert ("Cars", ("id": 5, "name": "lada", "price": 50.99))
     #dump
     #delete_index "CarsByName"
