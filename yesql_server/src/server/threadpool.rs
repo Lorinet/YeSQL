@@ -59,7 +59,7 @@ struct Worker {
 
 impl Worker {
     fn new(id: usize, receiver: Arc<Mutex<mpsc::Receiver<Job>>>) -> Worker {
-        let thread = thread::spawn(move || loop {
+        let thread = thread::Builder::new().stack_size(4 * 1024 * 1024).spawn(move || loop {
             let message = receiver.lock().unwrap().recv();
 
             match message {
@@ -70,7 +70,7 @@ impl Worker {
                     break;
                 }
             }
-        });
+        }).unwrap();
 
         Worker {
             id,

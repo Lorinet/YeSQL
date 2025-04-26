@@ -1,6 +1,6 @@
 use crate::database::LOADED_DATABASES;
 use crate::database::{data::Data, Column, Table};
-use crate::script::commands::database;
+use crate::script::commands::{database, index};
 use crate::script::executor::ProgramContext;
 use anyhow::anyhow;
 use std::sync::{Arc, Mutex};
@@ -31,36 +31,43 @@ pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
         Data::Signature(Some(sig)) => vec![args[1].clone()],
         _ => return Err(anyhow!("invalid column signature")),
     };
+    let mut mandatory_indexes = Vec::new();
+    {
+        let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
+        let mut db = db_lock.get_mut(dbname.as_str()).ok_or(anyhow!("Database {} doex not exist", dbname))?;
 
-    let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
-    let mut db = db_lock.get_mut(dbname.as_str()).ok_or(anyhow!("Database {} doex not exist", dbname))?;
-
-    let mut columns = Vec::new();
-    let mut primary_key = None;
-    for signature in signatures {
-        if let Data::Signature(Some(sig)) = signature {
-            columns.push(Column {
-                id: db.create_id(),
-                signature: sig.as_ref().clone(),
-            });
-            if sig.attributes.key {
-                if primary_key.is_some() {
-                    return Err(anyhow!("A table can only have a single primary key!"));
+        let mut columns = Vec::new();
+        let mut primary_key = None;
+        for signature in signatures {
+            if let Data::Signature(Some(sig)) = signature {
+                columns.push(Column {
+                    id: db.create_id(),
+                    signature: sig.as_ref().clone(),
+                });
+                if sig.attributes.key {
+                    if primary_key.is_some() {
+                        return Err(anyhow!("A table can only have a single primary key!"));
+                    }
+                    primary_key = Some(columns.last().unwrap().id);
+                } else if sig.attributes.unique || sig.attributes.reference.is_some() {
+                    mandatory_indexes.push(sig.as_ref().clone());
                 }
-                primary_key = Some(columns.last().unwrap().id);
+            } else {
+                return Err(anyhow!("invalid column signature"));
             }
-        } else {
-            return Err(anyhow!("invalid column signature"));
         }
+        let table = Table {
+            name: table_name.clone(),
+            index_to: None,
+            primary_key,
+            columns,
+            indexes: Vec::new(),
+        };
+        db.create_table(table)?;
     }
-    let table = Table {
-        name: table_name,
-        index_to: None,
-        primary_key,
-        columns,
-        indexes: Vec::new(),
-    };
-    db.create_table(table)?;
+    for index in mandatory_indexes {
+        index::create_index(context.clone(), &[Data::String(Some(format!("{}_by_{}", &table_name, &index.name))), Data::String(Some(table_name.clone())), Data::String(Some(index.name.clone()))])?;
+    }
     Ok(args[1].clone())
 }
 

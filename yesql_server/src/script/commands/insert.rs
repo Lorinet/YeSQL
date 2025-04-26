@@ -19,6 +19,7 @@ pub fn insert(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
             return Err(anyhow!("insert: database {} does not exist", dbname));
         }
         let db = db_lock.get_mut(dbname).unwrap();
+        let cap = db.get_max_key(tablename)?.map(|key| key + 1);
         let signature = db
             .get_table(tablename)?
             .columns
@@ -26,7 +27,7 @@ pub fn insert(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
             .cloned()
             .map(|col| col.signature)
             .collect::<Vec<_>>();
-        let values = vec![typecheck_row(signature.as_slice(), args[1].clone())?];
+        let values = vec![typecheck_row(signature.as_slice(), args[1].clone(), cap)?];
         db.insert(tablename.as_ref(), values)?;
         Ok(args[1].clone())
     } else {
@@ -34,10 +35,25 @@ pub fn insert(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
     }
 }
 
-fn typecheck_row(signature: &[Variable], row: Data) -> anyhow::Result<Vec<Data>> {
+fn typecheck_row(
+    signature: &[Variable],
+    row: Data,
+    autoincrement: Option<i64>,
+) -> anyhow::Result<Vec<Data>> {
     //println!("{:?} {:?}", signature, row);
+    let mut autoexcrement = autoincrement.unwrap_or(
+        signature
+            .iter()
+            .filter(|sig| sig.attributes.key)
+            .next()
+            .map(|sig| sig.attributes.default.as_ref().map(|def| def.as_i64()))
+            .flatten()
+            .flatten()
+            .unwrap_or(0),
+    );
     match row {
         Data::List(Some(array)) => {
+            todo!("typecheck_row: list to map & use the same conditions because spaghetti");
             if array.len() != signature.len() {
                 return Err(anyhow!(
                     "typecheck_row: record length does not match table signature"
@@ -70,6 +86,9 @@ fn typecheck_row(signature: &[Variable], row: Data) -> anyhow::Result<Vec<Data>>
                     result.push(value.clone());
                 } else if sig.attributes.nullable {
                     result.push(Data::none_cast(&sig.data))
+                } else if sig.attributes.autoincrement {
+                    result.push(Data::Integer(Some(autoexcrement)));
+                    autoexcrement += 1;
                 } else if let Some(default) = &sig.attributes.default {
                     result.push(default.clone());
                 } else {

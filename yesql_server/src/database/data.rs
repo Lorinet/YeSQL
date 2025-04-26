@@ -377,6 +377,7 @@ pub struct Attributes {
     pub key: bool,
     pub nullable: bool,
     pub unique: bool,
+    pub autoincrement: bool,
     pub reference: Option<(String, ID)>,
     pub default: Option<Data>,
 }
@@ -387,6 +388,7 @@ impl Default for Attributes {
             key: false,
             nullable: false,
             unique: false,
+            autoincrement: false,
             reference: None,
             default: None,
         }
@@ -399,6 +401,7 @@ impl Attributes {
             key: false,
             nullable: true,
             unique: false,
+            autoincrement: false,
             reference: None,
             default: None,
         }

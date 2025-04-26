@@ -9,6 +9,7 @@ mod insert;
 mod select;
 mod table;
 mod index;
+mod yank;
 
 lazy_static! {
     /// Internal commands supported by shell
@@ -17,7 +18,10 @@ lazy_static! {
         table.insert(String::from("let"), ProgramContext::from_function(None, "let", data::declare));
         table.insert(String::from("get"), ProgramContext::from_function(None, "get", data::get));
         table.insert(String::from("key"), ProgramContext::from_function(None, "key", data::key));
+        table.insert(String::from("unique"), ProgramContext::from_function(None, "unique", data::unique));
         table.insert(String::from("default"), ProgramContext::from_function(None, "default", data::default));
+        table.insert(String::from("reference"), ProgramContext::from_function(None, "reference", data::reference));
+        table.insert(String::from("autoincrement"), ProgramContext::from_function(None, "autoincrement", data::autoincrement));
         table.insert(String::from("get_databases"), ProgramContext::from_function(None, "get_databases", database::get_databases));
         table.insert(String::from("get_tables"), ProgramContext::from_function(None, "get_tables", table::get_tables));
         table.insert(String::from("inspect_table"), ProgramContext::from_function(None, "inspect_table", table::inspect_table));
@@ -33,6 +37,7 @@ lazy_static! {
         table.insert(String::from("inspect_table"), ProgramContext::from_function(None, "inspect_table", table::inspect_table));
         table.insert(String::from("insert"), ProgramContext::from_function(None, "insert", insert::insert));
         table.insert(String::from("select"), ProgramContext::from_function(None, "select", select::select));
+        table.insert(String::from("yank"), ProgramContext::from_function(None, "yank", yank::yank));
         table
     };
 }

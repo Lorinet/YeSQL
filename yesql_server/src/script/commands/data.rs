@@ -38,11 +38,8 @@ pub fn default(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Re
         let default_data =
             Data::try_cast(&sig.data, &args[1]).ok_or(anyhow!("Invalid value {:?}", args[1]))?;
         sig.attributes = Attributes {
-            key: sig.attributes.key,
-            nullable: sig.attributes.nullable,
-            unique: sig.attributes.unique,
-            reference: sig.attributes.reference,
             default: Some(default_data),
+            ..sig.attributes
         };
         Ok(Data::Signature(Some(Box::new(sig))))
     } else {
@@ -52,20 +49,49 @@ pub fn default(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Re
 
 pub fn key(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() != 1 {
-        return Err(anyhow!("default: expected 1 argument"));
+        return Err(anyhow!("key: expected 1 argument"));
     }
     if let Data::Signature(Some(sig)) = &args[0] {
         let mut sig = sig.as_ref().clone();
         sig.attributes = Attributes {
             key: true,
-            nullable: sig.attributes.nullable,
-            unique: sig.attributes.unique,
-            reference: sig.attributes.reference,
-            default: sig.attributes.default,
+            ..sig.attributes
         };
         Ok(Data::Signature(Some(Box::new(sig))))
     } else {
-        Err(anyhow!("default: expected signature"))
+        Err(anyhow!("key: expected signature"))
+    }
+}
+
+pub fn unique(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 1 {
+        return Err(anyhow!("unique: expected 1 argument"));
+    }
+    if let Data::Signature(Some(sig)) = &args[0] {
+        let mut sig = sig.as_ref().clone();
+        sig.attributes = Attributes {
+            unique: true,
+            ..sig.attributes
+        };
+        Ok(Data::Signature(Some(Box::new(sig))))
+    } else {
+        Err(anyhow!("unique: expected signature"))
+    }
+}
+
+pub fn autoincrement(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 1 {
+        return Err(anyhow!("autoincrement: expected 1 argument"));
+    }
+    if let Data::Signature(Some(sig)) = &args[0] {
+        let mut sig = sig.as_ref().clone();
+        sig.attributes = Attributes {
+            autoincrement: true,
+            ..sig.attributes
+        };
+        Ok(Data::Signature(Some(Box::new(sig))))
+    } else {
+        Err(anyhow!("autoincrement: expected signature"))
     }
 }
 
@@ -90,7 +116,7 @@ pub fn reference(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::
         let col_id = table
             .columns
             .iter()
-            .find(|column| column.signature.name == sig.name)
+            .find(|column| &column.signature.name == columnname)
             .ok_or(anyhow!(
                 "Column {} not found in table {}",
                 columnname,
@@ -98,11 +124,8 @@ pub fn reference(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::
             ))?
             .id;
         sig.attributes = Attributes {
-            key: sig.attributes.key,
-            nullable: sig.attributes.nullable,
-            unique: sig.attributes.unique,
             reference: Some((tablename.to_string(), col_id)),
-            default: sig.attributes.default,
+            ..sig.attributes
         };
         Ok(Data::Signature(Some(Box::new(sig))))
     } else {

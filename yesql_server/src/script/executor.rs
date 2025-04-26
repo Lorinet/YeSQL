@@ -206,9 +206,9 @@ impl ProgramContext {
                 line,
             } => match operator {
                 Operator::Delegate => {
-                    let val = match dismangler::unbracket_term(term.as_ref()) {
+                    let val = match term.as_ref() {
                         Term::Identifier { name, line } => {
-                            let var = Self::get_var(context.clone(), name.as_str(), line);
+                            let var = Self::get_var(context.clone(), name.as_str(), *line);
                             if var.is_ok() {
                                 var?
                             } else if let Some(_) = Self::get_internal_procedure(name.as_str()) {
@@ -486,16 +486,17 @@ impl ProgramContext {
                             data => vec![data],
                         },
                     };
+                    let delegate_func = Term::SingleOperatorExpression {
+                        operator: Operator::Delegate,
+                        term: left
+                            .as_ref()
+                            .ok_or(anyhow!("No procedure to apply"))?
+                            .clone(),
+                        line: *line,
+                    };
                     match Self::evaluate_term(
                         context.clone(),
-                        &Term::SingleOperatorExpression {
-                            operator: Operator::Delegate,
-                            term: left
-                                .as_ref()
-                                .ok_or(anyhow!("No procedure to apply"))?
-                                .clone(),
-                            line: *line,
-                        },
+                        &delegate_func,
                     )? {
                         Data::Procedure(Some(procedure)) => match procedure.as_ref() {
                             Procedure::Code { signature, term } => {

@@ -23,6 +23,15 @@ pub fn create_index(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
     let mut table = db.get_table(table_name.as_str())?.clone();
     let column = table.columns.iter().find(|col| col.signature.name == column_name).ok_or(anyhow!("Column {} in table {} not found!", column_name, table_name))?;
 
+    for index in &table.indexes {
+        let possible_dupe = db.get_table(index)?;
+        if let Some((_, col_id)) = &possible_dupe.columns[0].signature.attributes.reference {
+            if col_id == &column.id {
+                return Err(anyhow!("Index {} already exists for column {} for table {}, cannot make dupe indexes!", index, &column.signature.name, &table.name));
+            }
+        }
+    }
+
     let primary_key_id = db.create_id();
     let mut columns = vec![
         Column {
@@ -32,10 +41,9 @@ pub fn create_index(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
                 data: column.signature.data.clone(),
                 attributes: Attributes {
                     key: true,
-                    nullable: false,
                     unique: true,
                     reference: Some((table_name.clone(), column.id)),
-                    default: None,
+                    ..Attributes::default()
                 }
             }
         },
