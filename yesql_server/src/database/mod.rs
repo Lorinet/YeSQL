@@ -282,6 +282,7 @@ impl Database {
             for value in values {
                 let bson = serde_cbor::to_vec(&value)?;
                 for (ix, sig) in (columns.iter().enumerate()) {
+                    println!("{:?}", sig.signature.attributes);
                     if sig.signature.attributes.key || sig.signature.attributes.unique {
                         let dupecheck_tree = if sig.signature.attributes.key {
                             &mut table_tree
@@ -297,6 +298,18 @@ impl Database {
                                 "Duplicate value {:?} for unique or key column '{}'",
                                 &value[ix],
                                 sig.signature.name
+                            ));
+                        }
+                    }
+                    if let Some((ref_table, ref_col)) = sig.signature.attributes.reference.clone() {
+                        // TODO: this only works for the key, but do we want to support other columns?
+                        let has = self.retrieve(&ref_table, value[ix].clone())?.is_some();
+                        if !has {
+                            return Err(anyhow!(
+                                "Cannot insert row because reference column '{}' value '{:?}' references non-existing row in table '{}'",
+                                sig.signature.name,
+                                value[ix],
+                                ref_table
                             ));
                         }
                     }
@@ -394,6 +407,40 @@ impl Database {
         };
         self.record_file.as_mut().unwrap().sync()?;
         self.save()?;
+        Ok(result)
+    }
+    
+    pub fn retrieve(&mut self, table: &str, keyval: Data) -> anyhow::Result<Option<Row>> {
+        let table = self
+            .tables
+            .iter()
+            .find(|t| t.name == table)
+            .ok_or(anyhow!("Table {} not found", table))?;
+
+        let tx = self.record_file.as_mut().unwrap().begin_read()?;
+        let result = {
+            let table_tree_name = (if table.index_to.is_some() {
+                String::from("index_")
+            } else {
+                String::from("table_")
+            }) + &table.name;
+            let table_tree = tx
+                .get_tree(table_tree_name.as_bytes())?
+                .ok_or(anyhow!("Table records not found"))?;
+            let rows_tree = tx
+                .get_tree("data".as_bytes())?
+                .ok_or(anyhow!("Table records not found"))?;
+            let key_bytes = serde_cbor::to_vec(&keyval)?;
+            let row_key = table_tree.get(&key_bytes)?.map(|bytes| bytes.to_vec());
+            if row_key.is_none() {
+                return Ok(None);
+            }
+            let row_key = row_key.unwrap();
+            rows_tree.get(&row_key)?.map(|bytes| serde_cbor::from_slice::<Row>(&bytes.to_vec())).transpose()?
+        };
+        self.record_file.as_mut().unwrap().sync()?;
+        self.save()?;
+        println!("YES: {:?}", result);
         Ok(result)
     }
 
