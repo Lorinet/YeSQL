@@ -132,8 +132,7 @@ impl Database {
             } else {
                 String::from("table_")
             }) + &table.name;
-            let table_tree =
-                tx.get_or_create_tree(table_tree_name.as_bytes())?;
+            let table_tree = tx.get_or_create_tree(table_tree_name.as_bytes())?;
             if check_empty && !table_tree.is_empty() {
                 return Err(anyhow!("Table {} still has records in it!", table.name));
             }
@@ -164,6 +163,14 @@ impl Database {
         self.record_file.as_ref().unwrap().sync()?;
         self.save()?;
         Ok(())
+    }
+
+    fn check_insert_index_list(key: &[u8], index_list: &[u8]) -> Vec<u8> {
+        let mut res = index_list.to_vec();
+        if index_list.chunks_exact(8).find(|i| *i == key).is_none() {
+            res.extend_from_slice(key);
+        }
+        res
     }
 
     pub fn insert(&mut self, table: &str, values: Vec<Row>) -> anyhow::Result<()> {
@@ -220,18 +227,24 @@ impl Database {
                     Some(primary_key) => serde_cbor::to_vec(&value[primary_key])?,
                     None => row_id.to_be_bytes().to_vec(),
                 };
-                let mut row_ids = table_tree.get(&key)?.map(|bytes| bytes.to_vec()).unwrap_or(vec![]);
                 let row_id_bytes = row_id.to_be_bytes();
-                row_ids.extend_from_slice(&row_id_bytes);
-                table_tree.insert(&key, &row_ids)?;
+                let primary_row_ids = Self::check_insert_index_list(&row_id_bytes, table_tree
+                    .get(&key)?
+                    .map(|bytes| bytes.to_vec())
+                    .unwrap_or(vec![]).as_slice());
+                table_tree.insert(&key, &primary_row_ids)?;
                 rows_tree.insert(&row_id_bytes, &bson)?;
                 for (index_key_index, index_tree) in indexes_trees.iter_mut() {
-                    let mut row_ids = index_tree.get(&key)?.map(|bytes| bytes.to_vec()).unwrap_or(vec![]);
-                    row_ids.extend_from_slice(&row_id_bytes);
-                    index_tree.insert(
-                        &serde_cbor::to_vec(&value[*index_key_index])?,
-                        &row_ids,
-                    )?;
+                    let index_key = &value[*index_key_index];
+                    let index_row_ids = Self::check_insert_index_list(
+                        &row_id_bytes,
+                        index_tree
+                            .get(&serde_cbor::to_vec(index_key)?)?
+                            .map(|bytes| bytes.to_vec())
+                            .unwrap_or(vec![])
+                            .as_slice(),
+                    );
+                    index_tree.insert(&serde_cbor::to_vec(index_key)?, &index_row_ids)?;
                 }
             }
         }
@@ -251,8 +264,13 @@ impl Database {
         let mut results = Vec::new();
         let tx = self.record_file.as_mut().unwrap().begin_read()?;
         {
+            let table_tree_name = (if table.index_to.is_some() {
+                String::from("index_")
+            } else {
+                String::from("table_")
+            }) + &table.name;
             let table_tree = tx
-                .get_tree((String::from("table_") + table.name.as_str()).as_bytes())?
+                .get_tree(table_tree_name.as_bytes())?
                 .ok_or(anyhow!("Table records not found"))?;
             let rows_tree = tx
                 .get_tree("data".as_bytes())?
@@ -329,9 +347,15 @@ impl Database {
                     )?;
                     for (index_key_index, index_tree) in indexes_trees.iter_mut() {
                         let index_key = &serde_cbor::to_vec(&row_data[*index_key_index])?;
-                        let mut index_row_ids = index_tree.get(&index_key)?.map(|bytes| bytes.to_vec()).unwrap_or(vec![]);
-                        index_row_ids.extend_from_slice(row_id);
-                        index_tree.insert(index_key, &index_row_ids)?;
+                        let index_row_ids = Self::check_insert_index_list(row_id, index_tree
+                            .get(&index_key)?
+                            .map(|bytes| bytes.to_vec())
+                            .unwrap_or(vec![]).as_slice());
+
+                        index_tree.insert(
+                            index_key,
+                            &index_row_ids,
+                        )?;
                     }
                 }
             }
@@ -366,7 +390,11 @@ impl Database {
                         print!("{}", ID::from_be_bytes(key.0.as_ref().try_into()?));
                     }
                     let row_ids = key.1.as_ref();
-                    let row_ids = row_ids.chunks_exact(8).map(|bytes| ID::from_be_bytes(bytes.try_into().unwrap()).to_string()).reduce(|a, b| a + ", " + b.as_str()).unwrap();
+                    let row_ids = row_ids
+                        .chunks_exact(8)
+                        .map(|bytes| ID::from_be_bytes(bytes.try_into().unwrap()).to_string())
+                        .reduce(|a, b| a + ", " + b.as_str())
+                        .unwrap();
                     print!("  ===>  {}", row_ids);
                     println!();
                 }

@@ -755,7 +755,7 @@ fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Opt
                     term: Box::new(term),
                     line,
                 }
-            },
+            }
             None => Term::None,
         },
         Group::Substituted(term) => return Ok(Some(term)),
@@ -766,22 +766,22 @@ fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Opt
     let output = match &first {
         Term::Identifier { name, line } => match second {
             Some(Term::DoubleOperatorExpression {
-                     operator,
-                     left: None,
-                     right,
-                     line,
-                 }) => Term::DoubleOperatorExpression {
+                operator,
+                left: None,
+                right,
+                line,
+            }) => Term::DoubleOperatorExpression {
                 operator,
                 left: Some(Box::new(first)),
                 right,
                 line,
             },
             Some(Term::DoubleOperatorExpression {
-                     operator,
-                     left,
-                     right,
-                     line,
-                 }) => Term::DoubleOperatorExpression {
+                operator,
+                left,
+                right,
+                line,
+            }) => Term::DoubleOperatorExpression {
                 operator,
                 left: Some(Box::new(Term::DoubleOperatorExpression {
                     operator: Operator::Apply,
@@ -807,29 +807,31 @@ fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Opt
             bad => return Err(anyhow!("Invalid term {:#?} at line {}", bad, line)),
         },
         Term::Operator { operator, line } => match operator {
-            Operator::Not | Operator::BitwiseNot | Operator::Delegate | Operator::Scope => match second {
-                Some(Term::DoubleOperatorExpression {
-                         operator: sub_op,
-                         left: sub_left,
-                         right: sub_right,
-                         line: sub_line,
-                     }) => Term::DoubleOperatorExpression {
-                    operator: sub_op,
-                    left: Some(Box::new(Term::SingleOperatorExpression {
+            Operator::Not | Operator::BitwiseNot | Operator::Delegate | Operator::Scope => {
+                match second {
+                    Some(Term::DoubleOperatorExpression {
+                        operator: sub_op,
+                        left: sub_left,
+                        right: sub_right,
+                        line: sub_line,
+                    }) => Term::DoubleOperatorExpression {
+                        operator: sub_op,
+                        left: Some(Box::new(Term::SingleOperatorExpression {
+                            operator: *operator,
+                            term: sub_left.unwrap(),
+                            line: *line,
+                        })),
+                        right: sub_right,
+                        line: sub_line,
+                    },
+                    Some(new_next) => Term::SingleOperatorExpression {
                         operator: *operator,
-                        term: sub_left.unwrap(),
+                        term: Box::new(new_next),
                         line: *line,
-                    })),
-                    right: sub_right,
-                    line: sub_line,
-                },
-                Some(new_next) => Term::SingleOperatorExpression {
-                    operator: *operator,
-                    term: Box::new(new_next),
-                    line: *line,
-                },
-                None => return Err(anyhow!("Expected term at X line {}", line)),
-            },
+                    },
+                    None => return Err(anyhow!("Expected term at X line {}", line)),
+                }
+            }
             _ => Term::DoubleOperatorExpression {
                 operator: *operator,
                 left: None,
@@ -843,23 +845,26 @@ fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Opt
             line,
         } => match second {
             Some(Term::Identifier {
-                     name,
-                     line: next_line,
-                 }) => Term::Value {
+                name,
+                line: next_line,
+            }) => Term::Value {
                 value: Data::Signature(Some(Box::new(Variable {
                     name,
                     data: datatype.clone(),
-                    nullable: *nullable,
-                    attributes: Attributes::default(),
+                    attributes: if *nullable {
+                        Attributes::default_nullable()
+                    } else {
+                        Attributes::default()
+                    },
                 }))),
                 line: *line,
             },
             Some(Term::DoubleOperatorExpression {
-                     operator,
-                     left,
-                     right,
-                     line: op_line,
-                 }) => match left.unwrap().as_ref().clone() {
+                operator,
+                left,
+                right,
+                line: op_line,
+            }) => match left.unwrap().as_ref().clone() {
                 Term::Identifier {
                     name,
                     line: ident_line,
@@ -869,8 +874,11 @@ fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Opt
                         value: Data::Signature(Some(Box::new(Variable {
                             name: name.clone(),
                             data: datatype.clone(),
-                            nullable: *nullable,
-                            attributes: Attributes::default(),
+                            attributes: if *nullable {
+                                Attributes::default_nullable()
+                            } else {
+                                Attributes::default()
+                            },
                         }))),
                         line: *line,
                     })),
@@ -892,45 +900,41 @@ fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Opt
             }
         },
         Term::Keyword { keyword, line } => match keyword {
-            Keyword::If | Keyword::But => {
-                match (&second, &third) {
-                    (Some(Term::Bracket { .. }), Some(Term::Bracket { .. })) => Term::If {
-                        condition: Box::new(second.clone().unwrap()),
-                        if_true: Some(Box::new(third.clone().unwrap())),
-                        otherwise: match fourth {
-                            Some(Term::If {
-                                     condition,
-                                     if_true,
-                                     otherwise,
-                                     is_but: true,
-                                     line,
-                                 }) => Some(Box::new(Term::If {
-                                condition,
-                                if_true,
-                                otherwise,
-                                is_but: true,
-                                line,
-                            })),
-                            Some(Term::Otherwise { otherwise, line }) => Some(otherwise),
-                            _ => None,
-                        },
-                        is_but: if let Keyword::But = keyword {
-                            true
-                        } else {
-                            false
-                        },
-                        line: *line,
+            Keyword::If | Keyword::But => match (&second, &third) {
+                (Some(Term::Bracket { .. }), Some(Term::Bracket { .. })) => Term::If {
+                    condition: Box::new(second.clone().unwrap()),
+                    if_true: Some(Box::new(third.clone().unwrap())),
+                    otherwise: match fourth {
+                        Some(Term::If {
+                            condition,
+                            if_true,
+                            otherwise,
+                            is_but: true,
+                            line,
+                        }) => Some(Box::new(Term::If {
+                            condition,
+                            if_true,
+                            otherwise,
+                            is_but: true,
+                            line,
+                        })),
+                        Some(Term::Otherwise { otherwise, line }) => Some(otherwise),
+                        _ => None,
                     },
-                    _ => {
-                        return Err(anyhow!(
-                            SyntaxError {
-                                kind: SyntaxErrorKind::InvalidTerm,
-                                line: *line,
-                            }
-                        ))
-                    }
+                    is_but: if let Keyword::But = keyword {
+                        true
+                    } else {
+                        false
+                    },
+                    line: *line,
+                },
+                _ => {
+                    return Err(anyhow!(SyntaxError {
+                        kind: SyntaxErrorKind::InvalidTerm,
+                        line: *line,
+                    }))
                 }
-            }
+            },
             Keyword::Otherwise => Term::Otherwise {
                 otherwise: Box::new(second.ok_or(anyhow!("Expected term after otherwise"))?),
                 line: *line,
@@ -949,11 +953,11 @@ fn substitute_terms(group: &mut Group<Term>, index: usize) -> anyhow::Result<Opt
         },
         whatever => match second.clone() {
             Some(Term::DoubleOperatorExpression {
-                     operator,
-                     left,
-                     right,
-                     line,
-                 }) => Term::DoubleOperatorExpression {
+                operator,
+                left,
+                right,
+                line,
+            }) => Term::DoubleOperatorExpression {
                 operator,
                 left: Some(Box::new(first)),
                 right,

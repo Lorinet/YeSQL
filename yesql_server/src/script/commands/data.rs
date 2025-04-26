@@ -39,6 +39,8 @@ pub fn default(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Re
             Data::try_cast(&sig.data, &args[1]).ok_or(anyhow!("Invalid value {:?}", args[1]))?;
         sig.attributes = Attributes {
             key: sig.attributes.key,
+            nullable: sig.attributes.nullable,
+            unique: sig.attributes.unique,
             reference: sig.attributes.reference,
             default: Some(default_data),
         };
@@ -56,6 +58,8 @@ pub fn key(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result
         let mut sig = sig.as_ref().clone();
         sig.attributes = Attributes {
             key: true,
+            nullable: sig.attributes.nullable,
+            unique: sig.attributes.unique,
             reference: sig.attributes.reference,
             default: sig.attributes.default,
         };
@@ -94,10 +98,12 @@ pub fn reference(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::
             ))?
             .id;
         sig.attributes = Attributes {
-                key: sig.attributes.key,
-                reference: Some((tablename.to_string(), col_id)),
-                default: sig.attributes.default,
-            };
+            key: sig.attributes.key,
+            nullable: sig.attributes.nullable,
+            unique: sig.attributes.unique,
+            reference: Some((tablename.to_string(), col_id)),
+            default: sig.attributes.default,
+        };
         Ok(Data::Signature(Some(Box::new(sig))))
     } else {
         Err(anyhow!(

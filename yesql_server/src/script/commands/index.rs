@@ -30,9 +30,10 @@ pub fn create_index(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
             signature: Variable {
                 name: column.signature.name.clone(),
                 data: column.signature.data.clone(),
-                nullable: false,
                 attributes: Attributes {
                     key: true,
+                    nullable: false,
+                    unique: true,
                     reference: Some((table_name.clone(), column.id)),
                     default: None,
                 }
@@ -43,7 +44,6 @@ pub fn create_index(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
             signature: Variable {
                 name: String::from("row_id"),
                 data: Data::Integer(None),
-                nullable: false,
                 attributes: Attributes::default(),
             }
         }

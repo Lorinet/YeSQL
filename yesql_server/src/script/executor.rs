@@ -514,8 +514,7 @@ impl ProgramContext {
                                             Variable {
                                                 name: signature[i].name.clone(),
                                                 data: params[i].clone(),
-                                                attributes: Attributes::default(),
-                                                nullable: signature[i].nullable,
+                                                attributes: signature[i].attributes.clone(),
                                             },
                                         );
                                     } else {

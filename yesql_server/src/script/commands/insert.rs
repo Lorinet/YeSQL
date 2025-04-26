@@ -61,14 +61,14 @@ fn typecheck_row(signature: &[Variable], row: Data) -> anyhow::Result<Vec<Data>>
             let mut result = vec![];
             for sig in signature {
                 if let Some(value) = map.get(&Data::String(Some(sig.name.clone()))) {
-                    if !sig.nullable && !value.has_value() {
+                    if !sig.attributes.nullable && !value.has_value() {
                         return Err(anyhow!(
                             "typecheck_row: non nullable value {} is explicitly null",
                             sig.name
                         ));
                     }
                     result.push(value.clone());
-                } else if sig.nullable {
+                } else if sig.attributes.nullable {
                     result.push(Data::none_cast(&sig.data))
                 } else if let Some(default) = &sig.attributes.default {
                     result.push(default.clone());
@@ -88,7 +88,7 @@ fn typecheck_row(signature: &[Variable], row: Data) -> anyhow::Result<Vec<Data>>
                 let sig = &signature[0];
                 Ok(vec![if single.has_value() {
                     single
-                } else if sig.nullable || sig.data.has_value() {
+                } else if sig.attributes.nullable || sig.data.has_value() {
                     sig.data.clone()
                 } else {
                     return Err(anyhow!(

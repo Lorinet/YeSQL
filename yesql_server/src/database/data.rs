@@ -360,7 +360,6 @@ impl Data {
 pub struct Variable {
     pub name: String,
     pub data: Data,
-    pub nullable: bool,
     pub attributes: Attributes,
 }
 
@@ -375,15 +374,31 @@ pub enum Procedure {
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
 pub struct Attributes {
-    pub(crate) key: bool,
-    pub(crate) reference: Option<(String, ID)>,
-    pub(crate) default: Option<Data>,
+    pub key: bool,
+    pub nullable: bool,
+    pub unique: bool,
+    pub reference: Option<(String, ID)>,
+    pub default: Option<Data>,
 }
 
 impl Default for Attributes {
     fn default() -> Self {
         Attributes {
             key: false,
+            nullable: false,
+            unique: false,
+            reference: None,
+            default: None,
+        }
+    }
+}
+
+impl Attributes {
+    pub fn default_nullable() -> Self {
+        Attributes {
+            key: false,
+            nullable: true,
+            unique: false,
             reference: None,
             default: None,
         }

@@ -11,10 +11,14 @@
     create_index ("CarsByName", "Cars", "name")
     insert ("Cars", ("id": 2, "name": "Skoda Octavia", "price": 750.99))
     insert ("Cars", ("id": 5, "name": "lada", "price": 50.99))
-    dump
-    delete_index "CarsByName"
+    #dump
+    #delete_index "CarsByName"
     insert ("Cars", ("id": 4, "name": "Maybach S680", "price": 240292.56))
     insert ("Cars", ("id": 7, "name": "supra", "price": 829922.56))
+    insert ("Cars", ("price": 1212.12))
+    insert ("Cars", ("name": "valami", "price": 1212.12))
+    insert ("Cars", ("id": 13, "name": "Bentley Continental GT #2", "price": 1123443.22))
+
     dump
     #delete_table "Cars"
     select "Cars"
