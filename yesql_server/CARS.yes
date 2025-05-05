@@ -44,6 +44,7 @@ go
     insert ("Drivers", ("name": "Tom-Mac-Bill-Bob Constantin Cojocaru", "car_id": 64))
     insert ("Drivers", ("name": "Antonio Brus-li Danciulescu", "car_id": 1))
 
+
     yank ("Drivers", 10)
     yank ("Cars", 4)
     yank ("Drivers", 11)
@@ -72,9 +73,9 @@ go
 
 
 [
-    delete_database "human_trafficking"
-    create_database "human_trafficking"
-    use_database "human_trafficking"
+    delete_database "peoplebook"
+    create_database "peoplebook"
+    use_database "peoplebook"
     create_table ("People", (integer id >>= key >>= autoincrement, float price))
 
     let integer i = 0
@@ -92,9 +93,9 @@ go
 go
 
 [
-    delete_database "human_trafficking"
-    create_database "human_trafficking"
-    use_database "human_trafficking"
+    delete_database "peoplebook"
+    create_database "peoplebook"
+    use_database "peoplebook"
     create_table ("People", (integer id >>= key >>= autoincrement, string name, float price))
 
     let integer i = 0
@@ -112,38 +113,39 @@ go
 go
 
 
-use_database "human_trafficking"
+use_database "peoplebook"
 "People" >>= select (() -> (name >>= match "leki") && (id > 900) && (price <= 700.0))
 go
 
-use_database "human_trafficking"
+use_database "peoplebook"
 "People" >>= select (() -> (name >>= match "lani") && price >= 5977.0)
 go
 
 
-use_database "human_trafficking"
+use_database "peoplebook"
 "People" >>= select (() -> (name >>= match "kaka"))
 go
 
-use_database "human_trafficking"
+use_database "peoplebook"
 "People" >>= select (() -> name != "Kima" && !(name >>= match "hino"))
 go
 
 
-use_database "human_trafficking"
+use_database "peoplebook"
 "People" >>= select (() -> (id > 200) && (price >< (300.0, 1000.0)) && ((name >>= match "No") || id <= 950))
 go
 
 
-use_database "human_trafficking"
+use_database "peoplebook"
 "People" >>= select (() -> ((id > 900) && (price >< (300.0, 1000.0)) && ((name >>= match "No") || id <= 950)) || (name >>= match "Lawehala"))
 go
 
 
-use_database "human_trafficking"
+use_database "peoplebook"
 "People" >>= select ((string name, float price) -> (id < 100))
 go
 
 select ("People", () -> (name >>= match "Lawehala"))
+
 
 exit
