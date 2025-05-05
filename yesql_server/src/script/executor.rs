@@ -1,4 +1,4 @@
-use crate::database::data::{Data, Procedure, Attributes, Variable};
+use crate::database::data::{Attributes, Data, Procedure, Variable};
 use crate::script;
 use crate::script::commands::*;
 use crate::script::dismangler::{dismangle_script, Operator, Term};
@@ -52,7 +52,7 @@ impl Display for RuntimeError {
 
 /// Contains information about a command type and the logic needed to evaluate it
 #[derive(Clone, Debug)]
-enum ProgramType {
+pub enum ProgramType {
     None,
     Internal {
         name: String,
@@ -222,7 +222,14 @@ impl ProgramContext {
                     Ok(val)
                 }
                 Operator::Scope => {
-                    let subcontext = ProgramContext::from_procedure(Some(context.clone()), None, term.as_ref().clone());
+                    let mut subcontext = ProgramContext::from_procedure(
+                        Some(context.clone()),
+                        None,
+                        term.as_ref().clone(),
+                    );
+                    {
+                        subcontext.lock().unwrap().active_database = context.lock().unwrap().active_database.clone();
+                    }
                     Self::evaluate(subcontext)
                 }
                 operator => {
@@ -453,7 +460,7 @@ impl ProgramContext {
                 Operator::Glue => {
                     let left_eval = Self::evaluate_term(context.clone(), left.as_ref().unwrap())?;
                     let right_eval = Self::evaluate_term(context.clone(), right.as_ref())?;
-                    match (left_eval, right_eval) {
+                    match (left_eval.clone(), right_eval.clone()) {
                         (Data::Map(Some(left_map)), Data::Map(Some(right_map))) => {
                             let mut left_map = *left_map;
                             for (k, v) in right_map.into_iter() {
@@ -469,11 +476,18 @@ impl ProgramContext {
                             left_list.extend(right_list.into_iter());
                             Ok(Data::List(Some(Box::new(left_list))))
                         }
-                        _ => Err(anyhow!("Cannot glue anything other than strings, lists and maps!"))
+                        (Data::List(left_list), other) => {
+                            let mut left_list = left_list.unwrap_or_default().as_ref().clone();
+                            left_list.push(other);
+                            Ok(Data::List(Some(Box::new(left_list))))
+                        }
+                        _ => Err(anyhow!(
+                            "Cannot glue anything other than strings, lists and maps! {:?} {:?}", left_eval, right_eval
+                        )),
                     }
                 }
                 Operator::Sequence => {
-                    Self::evaluate_term(context.clone(),  left.as_ref().unwrap())?;
+                    Self::evaluate_term(context.clone(), left.as_ref().unwrap())?;
                     Self::evaluate_term(context.clone(), right.as_ref())
                 }
                 Operator::Apply => {
@@ -494,10 +508,7 @@ impl ProgramContext {
                             .clone(),
                         line: *line,
                     };
-                    match Self::evaluate_term(
-                        context.clone(),
-                        &delegate_func,
-                    )? {
+                    match Self::evaluate_term(context.clone(), &delegate_func)? {
                         Data::Procedure(Some(procedure)) => match procedure.as_ref() {
                             Procedure::Code { signature, term } => {
                                 let signature = signature.clone();
@@ -565,6 +576,28 @@ impl ProgramContext {
                                 line: *line,
                             },
                         ),
+                    }
+                }
+                Operator::Between => {
+                    let operand = Self::evaluate_term(context.clone(), left.as_ref().unwrap())?;
+                    let bounds = Self::evaluate_term(context.clone(), right.as_ref())?;
+                    match bounds {
+                        Data::List(Some(list)) => {
+                            if list.len() != 2 {
+                                Err(anyhow!(RuntimeError {
+                                    kind: RuntimeErrorKind::InvalidType,
+                                    line: *line,
+                                }))
+                            } else {
+                                let gequal = Self::math(Operator::GreaterEqual, operand.clone(), list[0].clone(), *line)?.as_bool().unwrap();
+                                let lequal = Self::math(Operator::LessEqual, operand.clone(), list[1].clone(), *line)?.as_bool().unwrap();
+                                Ok(Data::Logical(Some(gequal && lequal)))
+                            }
+                        }
+                        _ => Err(anyhow!(RuntimeError {
+                            kind: RuntimeErrorKind::InvalidType,
+                            line: *line,
+                        })),
                     }
                 }
                 _ => Self::math(

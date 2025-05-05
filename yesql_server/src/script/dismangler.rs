@@ -71,6 +71,7 @@ pub enum Operator {
     Sequence,
     Glue,
     Scope,
+    Between,
 }
 
 impl PartialEq for Operator {
@@ -116,6 +117,7 @@ impl TryFrom<&str> for Operator {
             ">>>" => Ok(Self::Sequence),
             "++" => Ok(Self::Glue),
             "|=>" => Ok(Self::Scope),
+            "><" => Ok(Self::Between),
             _ => Err(SyntaxErrorKind::InvalidTerm),
         }
     }
@@ -155,6 +157,7 @@ impl Operator {
             Operator::Sequence => 18,
             Operator::Glue => 17,
             Operator::Scope => 0,
+            Operator::Between => 4,
         }
     }
 
@@ -171,6 +174,16 @@ impl Operator {
             Operator::Apply => Associativity::Right,
             Operator::Sequence => Associativity::Right,
             _ => Associativity::Left,
+        }
+    }
+    
+    pub fn mirror(&self) -> Operator {
+        match self {
+            Operator::Less => Operator::Greater,
+            Operator::LessEqual => Operator::GreaterEqual,
+            Operator::Greater => Operator::Less,
+            Operator::GreaterEqual => Operator::LessEqual,
+            _ => panic!("Who broke my expensive mirror?")
         }
     }
 }
@@ -462,7 +475,7 @@ pub fn dismangle_script(code: &str) -> anyhow::Result<Term> {
     let mut chars = code.chars().filter(|ch| *ch != '\r').peekable();
     let mut line = 1;
     let code_tree = process_lines(&mut chars, &mut line)?;
-    //println!("BLOCKS: {:#?}", code_tree);
+    println!("BLOCKS: {:#?}", code_tree);
     /*println!(
         "RAW CODE: {}",
         code_tree
@@ -480,7 +493,7 @@ pub fn dismangle_script(code: &str) -> anyhow::Result<Term> {
     //println!("OPTIMIZED");
     let correct_tree = reshuffle_operators(&optimized_tree);
     //println!("CONVERT");
-    //println!("CODE: {:#?}", correct_tree);
+    println!("CODE: {:#?}", correct_tree);
     Ok(correct_tree)
 }
 
@@ -546,7 +559,7 @@ fn process_lines(
                     || character == ')'
                     || character == ','
                     || character == ':'
-                    || (character == '!' && current_word.chars().last() != Some('/'))
+                    || (character == '!' && current_word.chars().last() != Some('/') && code.peek() != Some(&'='))
                     || character == '~'
                 {
                     if !current_word.trim().is_empty() {
@@ -631,7 +644,7 @@ fn identify_items(group: &Group<CodeWord>) -> anyhow::Result<Group<Term>> {
         static ref STRING: Regex = Regex::new("\"((?:\\\\\\\"|[^\"])*)\"").unwrap();
         static ref VARIABLE: Regex = Regex::new("(?:\\s*([\\w\\d_]+)\\s*)").unwrap();
         static ref OPERATOR: Regex = Regex::new(
-            "(?:\\s*(\\|=>|\\+\\+|>>>|\\/!\\\\|\\\\\\$|\\$|->|:|>>=|==|=|&&|\\|\\||<<|>>|!=|<=|<|>=|>|\\+|\\-|\\*|\\/|%|&|\\||\\^|!|~|,)?\\s*)"
+            "(?:\\s*(!=|\\|=>|><|\\+\\+|>>>|\\/!\\\\|\\\\\\$|\\$|->|:|>>=|==|=|&&|\\|\\||<<|>>|<=|<|>=|>|\\+|\\-|\\*|\\/|%|&|\\||\\^|!|~|,)?\\s*)"
         )
         .unwrap();
         static ref KEYWORD: Regex =

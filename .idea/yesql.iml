@@ -6,6 +6,9 @@
       <sourceFolder url="file://$MODULE_DIR$/yesql_server/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/yesql_server/tests" isTestSource="true" />
       <sourceFolder url="file://$MODULE_DIR$/trie/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/serde_cbor/examples" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/serde_cbor/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/serde_cbor/tests" isTestSource="true" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

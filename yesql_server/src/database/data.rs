@@ -1,11 +1,13 @@
-use crate::database::ID;
 use crate::script::dismangler;
-use anyhow::anyhow;
 use chrono::{DateTime, NaiveDateTime};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use std::cmp::PartialEq;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::hash::Hash;
+use anyhow::anyhow;
+
+pub type ID = u64;
+pub type Row = Vec<Data>;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub enum Data {
@@ -121,6 +123,7 @@ impl Data {
         }
     }
 
+
     /// Tries to cast the value to the type of the reference, returns None if it fails
     pub fn try_cast(reference: &Data, value: &Data) -> Option<Data> {
         match reference {
@@ -139,7 +142,7 @@ impl Data {
                 .map(|val| Self::Procedure(Some(Box::new(val)))),
         }
     }
-    
+
     pub fn none_cast(reference: &Data) -> Data {
         match reference {
             Self::String(_) => Data::String(None),
@@ -354,6 +357,17 @@ impl Data {
             None
         }
     }
+
+    pub fn serialize(&self) -> anyhow::Result<Vec<u8>> {
+        Ok(match self {
+            Self::Float(Some(flt)) => {
+                let mut ser: Vec<u8> = vec![0xA1, 0x61, 0x03, 0xFB, 0, 0, 0, 0, 0, 0, 0, 0];
+                (&mut ser[4..]).copy_from_slice(&flt.to_bits().to_be_bytes());
+                ser
+            }
+            other => serde_cbor::to_vec(other)?,
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
@@ -406,4 +420,9 @@ impl Attributes {
             default: None,
         }
     }
+}
+
+pub fn bytes_to_row(bytes: impl AsRef<[u8]>) -> Result<Row, serde_cbor::Error> {
+    let row: Row = serde_cbor::from_slice(bytes.as_ref())?;
+    Ok(row)
 }

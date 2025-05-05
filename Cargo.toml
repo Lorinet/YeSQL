@@ -2,7 +2,8 @@
 members = [
     "yesql_server",
     "yesql_client",
-    "trie"
+    "trie",
+    "serde_cbor"
 ]
 resolver = "2"
 

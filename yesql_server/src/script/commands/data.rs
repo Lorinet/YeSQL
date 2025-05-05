@@ -2,6 +2,7 @@ use crate::database::data::{Attributes, Data};
 use crate::database::LOADED_DATABASES;
 use crate::script::executor::ProgramContext;
 use anyhow::anyhow;
+use rand::Rng;
 use std::ops::Index;
 use std::sync::{Arc, Mutex};
 
@@ -154,4 +155,49 @@ pub fn get(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result
             "take: expected array, map or string with valid indexes"
         )),
     }
+}
+
+pub fn random(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    let mut rng = rand::rng();
+    if let (Some(start), Some(end)) = (args.get(0), args.get(1)) {
+        let range = (start
+            .as_f64()
+            .ok_or(anyhow!("random: expected range of numbers"))?
+            ..end
+                .as_f64()
+                .ok_or(anyhow!("random: expected range of numbers"))?);
+        Ok(Data::Float(Some(rng.random_range(range))))
+    } else {
+        Ok(Data::Float(Some(rng.random())))
+    }
+}
+
+pub fn random_name(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    let mut rng = rand::rng();
+    let mut length = rng.random_range(3..16);
+    if length % 2 == 1 {
+        length += 1;
+    }
+    let vow = "aeiouaoai";
+    let cons = "hlnmkwhklt";
+    let mut s = String::new();
+    let mut capitalize = true;
+    for i in 0..length {
+        let set = if i % 2 == 1 {
+            vow
+        } else {
+            cons
+        };
+        let mut c = set.chars().nth(rng.random_range(0..set.len())).unwrap();
+        if capitalize {
+            c = c.to_uppercase().next().unwrap();
+            capitalize = false;
+        }
+        s.push(c);
+        if rng.random_range(0..4) == 0 && i % 2 == 1 {
+            s.push(' ');
+            capitalize = true;
+        }
+    }
+    Ok(Data::String(Some(s)))
 }

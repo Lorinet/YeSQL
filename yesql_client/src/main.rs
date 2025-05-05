@@ -1,26 +1,27 @@
 mod console;
 mod history;
 mod suggestions;
-use std::io;
-use std::io::{BufReader, Read, Write};
-use std::path::Path;
-use std::process::exit;
-use std::net::TcpStream;
+use crate::console::print_data_as_table;
 use crate::console::Console;
 use crate::history::History;
 use crate::suggestions::TokenSuggestions;
-use std::fs::File;
 use std::env;
+use std::fs::File;
+use std::io;
+use std::io::{BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::process::exit;
 use yesql_server;
 use yesql_server::database::data::Data;
-use crate::console::print_data_as_table;
 
 fn main() -> anyhow::Result<()> {
     let args = env::args().collect::<Vec<_>>();
-    if args.len() != 2 {
+    if args.len() < 2 {
         println!("Usage: {} <ip:port>", args[0]);
         exit(0);
     }
+    let fancy_output = !args.contains(&String::from("-r"));
 
     let ip = &args[1];
     let mut stream = TcpStream::connect(ip)?;
@@ -53,7 +54,7 @@ fn main() -> anyhow::Result<()> {
             }
             query += &input;
             query += "\n";
-        };
+        }
         query += "]";
 
         let mut query_bytes = query.as_bytes().to_vec();
@@ -69,11 +70,15 @@ fn main() -> anyhow::Result<()> {
         // println!("{:#?}", response_data);
 
         match response_data {
-            Ok(data) => print_data_as_table(data),
+            Ok(data) => {
+                if fancy_output {
+                    print_data_as_table(data)
+                } else {
+                    println!("{:#?}", data)
+                }
+            }
             Err(err) => println!("Error: {:?}", err),
-
         }
     }
     //Ok(())
 }
-

@@ -38,6 +38,11 @@ lazy_static! {
         table.insert(String::from("insert"), ProgramContext::from_function(None, "insert", insert::insert));
         table.insert(String::from("select"), ProgramContext::from_function(None, "select", select::select));
         table.insert(String::from("yank"), ProgramContext::from_function(None, "yank", yank::yank));
+
+        table.insert(String::from("random"), ProgramContext::from_function(None, "random", data::random));
+        table.insert(String::from("random_name"), ProgramContext::from_function(None, "random_name", data::random_name));
+
+        table.insert(String::from("filter_test"), ProgramContext::from_function(None, "filter_test", select::filter_test));
         table
     };
 }

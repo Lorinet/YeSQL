@@ -1,5 +1,19 @@
+use_database "indexdb"
+filter_test (() -> (id > 1) && (price < 10000.0 || (id >= 3 && price > 500)))
+go
+
+use_database "indexdb"
+filter_test (() -> (id > 6) && (price < 10000.0))
+go
+exit
+
+use_database "indexdb"
+filter_test (() -> (id > 6) && (price < 10000.0 || (id >= 8)))
+go
+
+
 [
-    delete_database "indexdb"
+    #delete_database "indexdb"
     create_database "indexdb"
     use_database "indexdb"
     create_table ("Cars", (integer id >>= default 0 >>= key, string name >>= default "Car" >>= unique, float price))
@@ -10,7 +24,7 @@
     insert ("Cars", ("id": 3, "name": "BMW", "price": 1212.12))
     insert ("Cars", ("id": 6, "name": "Bentley Continental GT", "price": 1123443.22))
     #create_index ("CarsByName", "Cars", "name")
-    insert ("Cars", ("id": 2, "name": "Skoda Octavia", "price": "'750.99))
+    insert ("Cars", ("id": 2, "name": "Skoda Octavia", "price": 750.99))
     insert ("Cars", ("id": 5, "name": "lada", "price": 50.99))
     #dump
     #delete_index "CarsByName"
@@ -55,3 +69,81 @@ go
     ]
 ]
 go
+
+
+[
+    delete_database "human_trafficking"
+    create_database "human_trafficking"
+    use_database "human_trafficking"
+    create_table ("People", (integer id >>= key >>= autoincrement, float price))
+
+    let integer i = 0
+    while (i < 100000) |=> [
+        let float price = random (0, 10000)
+        insert ("People", ("price": price))
+        message ("Inserted row: " + i)
+        i = i + 1
+    ]
+
+    message "Creating index on price"
+    create_index ("PeopleByPrice", "People", "Price")
+    message "Done"
+]
+go
+
+[
+    delete_database "human_trafficking"
+    create_database "human_trafficking"
+    use_database "human_trafficking"
+    create_table ("People", (integer id >>= key >>= autoincrement, string name, float price))
+
+    let integer i = 0
+    while (i < 100000) |=> [
+        let float price = random (0, 10000)
+        insert ("People", ("price": price, "name": random_name))
+        message ("Inserted row: " + i)
+        i = i + 1
+    ]
+
+    message "Creating index on price"
+    create_index ("PeopleByPrice", "People", "price")
+    message "Done"
+]
+go
+
+
+use_database "human_trafficking"
+"People" >>= select (() -> (name >>= match "leki") && (id > 900) && (price <= 700.0))
+go
+
+use_database "human_trafficking"
+"People" >>= select (() -> (name >>= match "lani") && price >= 5977.0)
+go
+
+
+use_database "human_trafficking"
+"People" >>= select (() -> (name >>= match "kaka"))
+go
+
+use_database "human_trafficking"
+"People" >>= select (() -> name != "Kima" && !(name >>= match "hino"))
+go
+
+
+use_database "human_trafficking"
+"People" >>= select (() -> (id > 200) && (price >< (300.0, 1000.0)) && ((name >>= match "No") || id <= 950))
+go
+
+
+use_database "human_trafficking"
+"People" >>= select (() -> ((id > 900) && (price >< (300.0, 1000.0)) && ((name >>= match "No") || id <= 950)) || (name >>= match "Lawehala"))
+go
+
+
+use_database "human_trafficking"
+"People" >>= select ((string name, float price) -> (id < 100))
+go
+
+select ("People", () -> (name >>= match "Lawehala"))
+
+exit
