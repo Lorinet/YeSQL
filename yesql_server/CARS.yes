@@ -13,7 +13,7 @@ go
 
 
 [
-    #delete_database "indexdb"
+    delete_database "indexdb"
     create_database "indexdb"
     use_database "indexdb"
     create_table ("Cars", (integer id >>= default 0 >>= key, string name >>= default "Car" >>= unique, float price))

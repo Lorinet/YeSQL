@@ -1,6 +1,17 @@
 pub mod data;
 pub mod query;
 
+pub fn update_tables_file(database: &Database) -> anyhow::Result<()> {
+    let table_names: Vec<String> = database
+        .get_tables()?
+        .into_iter()
+        .map(|table| table.name.clone())
+        .collect();
+
+    fs::write("../yesql_client/suggestions/tables.ycs", table_names.join("\n"))?;
+    Ok(())
+}
+
 use crate::database::data::{Attributes, Data, Row, Variable, ID};
 use crate::database::query::{DataIndex, Filter, QueryCondition, QueryPipeline};
 use crate::script::executor::ProgramContext;
@@ -117,6 +128,7 @@ impl Database {
         tx.commit()?;
         self.record_file.as_ref().unwrap().sync()?;
         self.save()?;
+        update_tables_file(self)?;
         Ok(())
     }
 
@@ -152,6 +164,7 @@ impl Database {
         tx.commit()?;
         self.record_file.as_ref().unwrap().sync()?;
         self.save()?;
+        update_tables_file(self)?;
         Ok(())
     }
 
