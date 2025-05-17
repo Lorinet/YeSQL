@@ -14,6 +14,7 @@ use std::fmt::{Debug, Formatter};
 use std::iter::Peekable;
 use std::ops::Bound;
 use std::sync::{Arc, Mutex};
+use crate::database::Column;
 
 #[derive(Debug, Clone)]
 pub enum QueryCondition {
@@ -377,6 +378,7 @@ impl<'a> Filter<'a> {
 }
 
 pub struct QueryPipeline<'a> {
+    pub signature: Option<Vec<Column>>,
     pub alternatives: Vec<Filter<'a>>,
     pub current_alternative: usize,
     pub next: Option<Box<QueryPipeline<'a>>>,
@@ -394,8 +396,9 @@ impl<'a> Debug for QueryPipeline<'a> {
 }
 
 impl<'a> QueryPipeline<'a> {
-    pub fn new(alternatives: Vec<Filter<'a>>, active_fields: Option<Vec<usize>>) -> anyhow::Result<Self> {
+    pub fn new(alternatives: Vec<Filter<'a>>, signature: Option<Vec<Column>>, active_fields: Option<Vec<usize>>) -> anyhow::Result<Self> {
         Ok(QueryPipeline {
+            signature,
             alternatives,
             current_alternative: 0,
             next: None,
@@ -430,6 +433,14 @@ impl<'a> QueryPipeline<'a> {
 
     pub fn collect(mut self, primary_key_index: usize) -> anyhow::Result<Vec<Row>> {
         let mut rows = Vec::new();
+        if let Some(signature) = self.signature.as_ref() {
+            let signature = if let Some(active_fields) = &self.active_fields {
+                active_fields.iter().map(|i| signature[*i].clone()).collect()
+            } else {
+                self.signature.as_ref().unwrap().clone()
+            };
+            rows.push(signature.iter().map(|sig| Data::Signature(Some(Box::new(sig.signature.clone())))).collect());
+        };
         let mut dupecheck = HashSet::new();
         while let Some(mut row) = self.next()? {
             if dupecheck.contains(&row[primary_key_index].clone()) {

@@ -7,6 +7,7 @@ use canopydb::Tree;
 use fancy_regex::Regex;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use crate::database::Table;
 
 pub struct Idiot<'a> {
     indexes_trees: &'a BTreeMap<String, DataIndex<'a>>,
@@ -253,7 +254,7 @@ impl<'a> Idiot<'a> {
             }
             other => {
                 let mut filters = self.extract_filters(other)?;
-                let mut stage = stage.unwrap_or(QueryPipeline::new(vec![], None)?);
+                let mut stage = stage.unwrap_or(QueryPipeline::new(vec![], None, None)?);
                 stage.alternatives.append(&mut filters);
                 stage.prioritise_skinny();
                 Ok(stage)
@@ -261,7 +262,7 @@ impl<'a> Idiot<'a> {
         }
     }
 
-    pub fn assemble_pipeline(&self, query: Procedure) -> anyhow::Result<QueryPipeline<'a>> {
+    pub fn assemble_pipeline(&self, table: &Table, query: Procedure) -> anyhow::Result<QueryPipeline<'a>> {
         if let Procedure::Code { signature, term } = query {
             let tree = self.transmogrify(&term)?.rejumble()?;
             let mut pipeline = self.tree_to_pipeline(&tree, None)?.optimize();
@@ -272,6 +273,7 @@ impl<'a> Idiot<'a> {
                 }
                 pipeline.active_fields = Some(select);
             }
+            pipeline.signature = Some(table.columns.clone());
             Ok(pipeline)
         } else {
             Err(anyhow!("Invalid query type"))

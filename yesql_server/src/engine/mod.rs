@@ -1,5 +1,7 @@
 pub mod data;
 pub mod query;
+pub mod transaction;
+mod engine;
 
 use crate::database::data::{Attributes, Data, Row, Variable, ID};
 use crate::database::query::{DataIndex, Filter, QueryCondition, QueryPipeline};
@@ -439,7 +441,7 @@ impl Database {
                 Some(String::from("id")),
             );
             let pipeline = if let Data::Procedure(Some(filter)) = filter {
-                idiot.assemble_pipeline(*filter)?
+                idiot.assemble_pipeline(&table, *filter)?
             } else {
                 return Err(anyhow!("Invalid filter condition"));
             };
@@ -722,6 +724,14 @@ impl Database {
         self.record_file.as_mut().unwrap().sync()?;
         self.save()?;
         Ok(())
+    }
+
+    pub fn read_transaction(&self) -> anyhow::Result<ReadTransaction> {
+        Ok(self.record_file.as_ref().unwrap().begin_read()?)
+    }
+
+    pub fn write_transaction(&self) -> anyhow::Result<WriteTransaction> {
+        Ok(self.record_file.as_ref().unwrap().begin_write()?)
     }
 
     pub fn create_id(&mut self) -> ID {

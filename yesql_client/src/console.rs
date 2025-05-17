@@ -17,7 +17,7 @@ use crossterm::terminal::DisableLineWrap;
 use trie::{Trie, TrieIterator};
 use crate::history::{ForwardBackwardIterator, History, HistoryIterator};
 use crate::suggestions::TokenSuggestions;
-use crate::yesql_server::database::data::{Data};
+use crate::yesql_server::engine::data::{Data};
 use prettytable::{Table, Row, Cell};
 
 const COMMAND_COLOR: Color = (Color::Magenta);

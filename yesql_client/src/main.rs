@@ -13,7 +13,7 @@ use std::net::TcpStream;
 use std::path::Path;
 use std::process::exit;
 use yesql_server;
-use yesql_server::database::data::Data;
+use yesql_server::engine::data::Data;
 
 fn main() -> anyhow::Result<()> {
     let args = env::args().collect::<Vec<_>>();
