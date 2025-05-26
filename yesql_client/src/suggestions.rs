@@ -153,7 +153,7 @@ impl TokenSuggestions {
     }
 
     /// Displays suggestions trie to console, used for easier debugging
-    fn debug_format(&self, level: usize) -> String {
+    pub(crate) fn debug_format(&self, level: usize) -> String {
         let mut indent = String::new();
         for _ in 0..level * 4 {
             indent += " ";
