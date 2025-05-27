@@ -22,7 +22,6 @@ use prettytable::{Table, Row, Cell, Attr, color};
 use prettytable::format::Alignment;
 
 const COMMAND_COLOR: Color = (Color::Magenta);
-const TEXT_COLOR: Color = (Color::Blue);
 const SUGGESTION_COLOR: Color = (Color::White);
 const PROMPT_COLOR: Color = (Color::Green);
 
@@ -73,10 +72,10 @@ impl Read for Console {
 impl Write for Console {
     /// Writes to console from a buffer
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        enable_raw_mode()?;
+        //enable_raw_mode()?;
         execute!(stdout(), DisableLineWrap)?;
         self.stdout.write(buf)?;
-        disable_raw_mode()?;
+        //disable_raw_mode()?;
         Ok(buf.len())
     }
 
@@ -131,11 +130,10 @@ impl Console {
         }
         //print!("{}{}", cursor::Hide, SUGGESTION_COLOR);
         execute!(stdout(), Hide).unwrap();
-        execute!(stdout(), SetForegroundColor(SUGGESTION_COLOR)).unwrap();
+        //execute!(stdout(), SetForegroundColor(SUGGESTION_COLOR)).unwrap();
         y -= self.write(clearstring.as_str()) as u16;
         //print!("{}{}{}", cursor::Goto(x, y), TEXT_COLOR, cursor::Show);
         execute!(stdout(), MoveTo(x, y)).unwrap();
-        execute!(stdout(), SetForegroundColor(TEXT_COLOR)).unwrap();
         execute!(stdout(), Show).unwrap();
 
         self.current_suggestion = String::new();
@@ -159,7 +157,6 @@ impl Console {
         //print!("{}{}{}", cursor::Goto(x, y), TEXT_COLOR, cursor::Show);
         execute!(stdout(), MoveTo(x, y)).unwrap();
         //execute!(stdout(), MoveTo(x + 4, y)).unwrap();
-        execute!(stdout(), SetForegroundColor(TEXT_COLOR)).unwrap();
         execute!(stdout(), Show).unwrap();
         self.flush();
     }
@@ -198,7 +195,7 @@ impl Console {
     /// Retrieves the suggestions trie for current input, based on tokens
     fn get_suggestions_trie(&self, root: &TokenSuggestions) -> Option<Trie<Box<TokenSuggestions>>> {
         let mut trie = root;
-        for (i, token) in self.tokens().enumerate() {
+        /*for (i, token) in self.tokens().enumerate() {
             if i == self.tokens.len() - 1 {
                 break;
             }
@@ -207,7 +204,7 @@ impl Console {
             } else {
                 return None;
             }
-        }
+        }*/
         trie.suggestion_trie().subtrie(self.last_token()).cloned()
     }
 
@@ -221,7 +218,7 @@ impl Console {
     }
 
     /// Selects and displays next suggestion, wraps around if all suggestions traversed
-    fn advance_suggestion<'a>(&mut self, root: &'a TokenSuggestions, trie: &'a Option<Trie<Box<TokenSuggestions>>>, iterator: &mut Option<TrieIterator<'a, Box<TokenSuggestions>>>) {
+    fn advance_suggestion<'a>(&mut self, trie: &'a Option<Trie<Box<TokenSuggestions>>>, iterator: &mut Option<TrieIterator<'a, Box<TokenSuggestions>>>) {
         let trie = if let Some(trie) = trie {
             trie
         } else {
@@ -268,16 +265,14 @@ impl Console {
         for (i, word) in suggestion.split_whitespace().enumerate() {
             if i == 0 && is_command_colored {
                 print!("{}", SetForegroundColor(COMMAND_COLOR));
-            } else {
-                print!("{}", SetForegroundColor(TEXT_COLOR));
             }
             if i > 0 {
                 self.write(" ");
             }
             self.write(word);
-            if i == 0 {
+            /*if i == 0 {
                 print!("{}", SetForegroundColor(TEXT_COLOR));
-            }
+            }*/
         }
         stdout().flush().unwrap();
 
@@ -295,8 +290,6 @@ impl Console {
             }
         self.change_suggestion("");
     }
-    /// Completes the current suggestion
-
 
     /// Writes a string to the screen, correctly handling line wraparound
     pub fn write(&mut self, text: &str) -> usize {
@@ -371,11 +364,11 @@ impl Console {
         //for key in io::stdin().keys() {
         loop{
             if event::poll(Duration::from_millis(500)).unwrap() {
-                if (self.tokens.len() <= 1) {
-                    print!("{}", SetForegroundColor(COMMAND_COLOR));
-                } else {
-                    print!("{}", SetForegroundColor(TEXT_COLOR));
-                }
+                // if (self.tokens.len() <= 1) {
+                //     print!("{}", SetForegroundColor(COMMAND_COLOR));
+                // } else {
+                //     print!("{}", SetForegroundColor(TEXT_COLOR));
+                // }
                 if let Event::Key(KeyEvent{code, kind, ..}) = event::read().unwrap() {
                     if kind == KeyEventKind::Press {
                         match code {
@@ -394,11 +387,11 @@ impl Console {
                                     history_iter = None;
                                     history_trie = None;
 
-                                    self.advance_suggestion(&root_suggestions, &suggestions_trie, &mut suggestions_iter);
+                                    self.advance_suggestion(&suggestions_trie, &mut suggestions_iter);
                                 }
                             }
                             KeyCode::Right => {
-                                self.advance_suggestion(&root_suggestions, &suggestions_trie, &mut suggestions_iter);
+                                self.advance_suggestion(&suggestions_trie, &mut suggestions_iter);
                             }
                             KeyCode::Left => {
                                 if let Ok((x, y)) = cursor::position() {
@@ -426,6 +419,9 @@ impl Console {
 
                                 history_iter = None;
                                 history_trie = None;
+                                //println!("{:?}", self.tokens);
+                                //println!("{}", &self.input[self.tokens[self.tokens.len() - 1]..]);
+
                             }
                             KeyCode::Enter => {
                                 self.clear_suggestion();
@@ -433,11 +429,12 @@ impl Console {
                                 end_line = true;
                             }
                             KeyCode::Char(ch) => {
-                                // if ch == '\n' {
-                                //     self.clear_suggestion();
-                                //     self.write("\r\n");
-                                //     break;
-                                // }
+                                if ch == '\n' {
+                                     self.clear_suggestion();
+                                     self.write("\r\n");
+                                     break;
+                                }
+
                                 self.write(ch.to_string().as_str());
                                 self.flush();
                                 match ch {
@@ -450,6 +447,7 @@ impl Console {
                                     }
                                 }
 
+                                // println!("{}", root_suggestions.debug_format(0));
                                 drop(suggestions_iter);
                                 suggestions_trie = self.get_suggestions_trie(&root_suggestions);
                                 suggestions_iter = self.get_suggestions_iterator(suggestions_trie.as_ref());
@@ -457,10 +455,12 @@ impl Console {
                                 history_iter = None;
                                 history_trie = None;
 
-                                self.advance_suggestion(&root_suggestions, &suggestions_trie, &mut suggestions_iter);
+                                self.advance_suggestion(&suggestions_trie, &mut suggestions_iter);
                             }
                             _ => {}
                         };
+                        //
+                        execute!(stdout(), SetForegroundColor(COMMAND_COLOR)).unwrap();
                     }
 
                     if end_line {
@@ -469,11 +469,10 @@ impl Console {
 
 
                 }
-
             }
         }
         history.push(self.input.as_str());
-        execute!(self.stdout, ResetColor).unwrap();
+        //execute!(self.stdout, ResetColor).unwrap();
         disable_raw_mode().unwrap();
         self.flush();
         self.input.clone()
@@ -515,3 +514,4 @@ pub fn print_data_as_table(data: Data) {
         println!("Unexpected data format: {:#?}", data);
     }
 }
+
