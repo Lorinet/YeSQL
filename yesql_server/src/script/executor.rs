@@ -1,4 +1,4 @@
-use crate::database::data::{Attributes, Data, Procedure, Variable};
+use crate::engine::data::{Attributes, Data, Procedure, Variable};
 use crate::script;
 use crate::script::commands::*;
 use crate::script::dismangler::{dismangle_script, Operator, Term};
@@ -9,6 +9,8 @@ use lazy_static::lazy_static;
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
 use std::sync::{Arc, Mutex};
+use send_wrapper::SendWrapper;
+use crate::engine::transaction::Transaction;
 
 /// The type of script runtime error
 #[derive(Debug, Copy, Clone)]
@@ -62,12 +64,13 @@ pub enum ProgramType {
 }
 
 /// Represents a shell program context and stores defined or inherited subcommands
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ProgramContext {
-    parent_context: Option<Arc<Mutex<ProgramContext>>>,
-    command: ProgramType,
-    pub(crate) variables: BTreeMap<String, Variable>,
-    active_database: Option<String>,
+    pub parent_context: Option<Arc<Mutex<ProgramContext>>>,
+    pub command: ProgramType,
+    pub variables: BTreeMap<String, Variable>,
+    pub active_database: Option<String>,
+    pub active_transaction: Option<Arc<SendWrapper<Transaction>>>,
 }
 
 impl Default for ProgramContext {
@@ -78,6 +81,20 @@ impl Default for ProgramContext {
             command: ProgramType::None,
             variables: BTreeMap::default(),
             active_database: None,
+            active_transaction: None,
+        }
+    }
+}
+
+impl Drop for ProgramContext {
+    fn drop(&mut self) {
+        println!("Dropping scope");
+        if let Some(tranx) = self.active_transaction.take() {
+            println!("Committing tranx on scope exit???");
+            if let Ok(tranx) = Arc::try_unwrap(tranx) {
+                println!("Committing tranx on scope exit");
+                SendWrapper::take(tranx).commit().expect("Failed to commit transaction")
+            }
         }
     }
 }
@@ -98,6 +115,7 @@ impl ProgramContext {
             command: ProgramType::Script(script),
             variables: args.unwrap_or_default(),
             active_database: None,
+            active_transaction: None,
         }))
     }
 
@@ -115,6 +133,7 @@ impl ProgramContext {
             },
             variables: BTreeMap::default(),
             active_database: None,
+            active_transaction: None,
         }
     }
 
@@ -228,7 +247,10 @@ impl ProgramContext {
                         term.as_ref().clone(),
                     );
                     {
-                        subcontext.lock().unwrap().active_database = context.lock().unwrap().active_database.clone();
+                        let ctx_lock = context.lock().unwrap();
+                        let mut subctx_lock = subcontext.lock().unwrap();
+                        subctx_lock.active_database = ctx_lock.active_database.clone();
+                        subctx_lock.active_transaction = ctx_lock.active_transaction.clone();
                     }
                     Self::evaluate(subcontext)
                 }
@@ -405,9 +427,11 @@ impl ProgramContext {
                                     if let Data::Signature(Some(sig)) = item {
                                         v.push(sig.as_ref().clone());
                                     } else {
-                                        return Err(anyhow!(
-                                            "Procedures expect parameter signatures"
-                                        ));
+                                        v.push(Variable {
+                                            name: item.as_string().unwrap(),
+                                            data: item.clone(),
+                                            attributes: Default::default(),
+                                        })
                                     }
                                 }
                                 v
@@ -415,7 +439,11 @@ impl ProgramContext {
                             Data::Signature(signature) => vec![signature
                                 .map(|bx| bx.as_ref().clone())
                                 .ok_or(anyhow!("Procedures expect parameter signatures"))?],
-                            _ => return Err(anyhow!("Procedures expect parameter signatures")),
+                            other => vec![Variable {
+                                name: other.as_string().unwrap(),
+                                data: other.clone(),
+                                attributes: Default::default(),
+                            }],
                         },
                     };
                     let body = right.as_ref().clone();
@@ -813,14 +841,6 @@ impl ProgramContext {
         } else {
             None
         }
-    }
-
-    pub fn set_active_database(&mut self, dbname: Option<&str>) {
-        self.active_database = dbname.map(|dbname| dbname.to_string());
-    }
-
-    pub fn get_active_database(&self) -> Option<&str> {
-        self.active_database.as_deref()
     }
 }
 

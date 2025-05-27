@@ -9,7 +9,7 @@ use crossterm::cursor::Show;
 use crossterm::cursor::MoveLeft;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind};
 use crossterm::{cursor, event, execute};
-use crossterm::style::Color;
+use crossterm::style::{Attribute, Color};
 use crossterm::style::SetForegroundColor;
 use crossterm::style::ResetColor;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
@@ -18,7 +18,8 @@ use trie::{Trie, TrieIterator};
 use crate::history::{ForwardBackwardIterator, History, HistoryIterator};
 use crate::suggestions::TokenSuggestions;
 use crate::yesql_server::engine::data::{Data};
-use prettytable::{Table, Row, Cell};
+use prettytable::{Table, Row, Cell, Attr, color};
+use prettytable::format::Alignment;
 
 const COMMAND_COLOR: Color = (Color::Magenta);
 const TEXT_COLOR: Color = (Color::Blue);
@@ -500,6 +501,7 @@ pub fn print_data_as_table(data: Data) {
                         Data::Float(Some(f)) => cells.push(Cell::new(&f.to_string())),
                         Data::Logical(Some(l)) => cells.push(Cell::new(&l.to_string())),
                         Data::DateTime(Some(d)) => cells.push(Cell::new(&d.to_string())),
+                        Data::Signature(Some(s)) => cells.push(Cell::new_align(&s.name.to_string(), Alignment::CENTER).with_style(Attr::ForegroundColor(color::BRIGHT_MAGENTA))),
                         _ => cells.push(Cell::new("")), // For any other types, just add an empty cell
                     }
                 }

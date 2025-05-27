@@ -13,45 +13,52 @@ go
 
 
 [
-    #delete_database "indexdb"
+    delete_database "indexdb"
     create_database "indexdb"
     use_database "indexdb"
+    message "Before"
     create_table ("Cars", (integer id >>= default 0 >>= key, string name >>= default "Car" >>= unique, float price))
-    dump
+
+    write_transaction
+    message "Tranx"
+    message "Inserting"
     insert ("Cars", ("id": 22, "name": "Dacia Logam", "price": 500.12))
+    commit
+
+
     create_index ("CarsByPrice", "Cars", "price")
+    message "Created index"
+    write_transaction
     insert ("Cars", ("id": 1, "name": "Traband", "price": 834.3))
     insert ("Cars", ("id": 3, "name": "BMW", "price": 1212.12))
     insert ("Cars", ("id": 6, "name": "Bentley Continental GT", "price": 1123443.22))
-    #create_index ("CarsByName", "Cars", "name")
     insert ("Cars", ("id": 2, "name": "Skoda Octavia", "price": 750.99))
     insert ("Cars", ("id": 5, "name": "lada", "price": 50.99))
-    #dump
-    #delete_index "CarsByName"
     insert ("Cars", ("id": 4, "name": "Maybach S680", "price": 240292.56))
     insert ("Cars", ("id": 7, "name": "supra", "price": 829922.56))
     insert ("Cars", ("id": 64, "name": "Kicsi kocsi suzuki", "price": 1212.12))
-    #insert ("Cars", ("id": 66, "name": "Kicsi kocsi suzuki", "price": 1212.12))
     insert ("Cars", ("name": "valami", "price": 1212.12))
     insert ("Cars", ("id": 13, "name": "Bentley Continental GT #2", "price": 1123443.22))
-
+    commit
     dump
 
+
     create_table ("Drivers", (integer id >>= key >>= default 10 >>= autoincrement, string name >>= unique, integer car_id >>= reference ("Cars", "id") >>= unique))
-    #insert ("Drivers", (0, "Kovacs Lorand", 3))
+
+    write_transaction
     insert ("Drivers", ("name": "Kovacs Lorand Jr.", "car_id": 4))
     insert ("Drivers", ("name": "Alberto Gucci Linguraru V", "car_id": 22))
     insert ("Drivers", ("name": "Tom-Mac-Bill-Bob Constantin Cojocaru", "car_id": 64))
     insert ("Drivers", ("name": "Antonio Brus-li Danciulescu", "car_id": 1))
 
-
     yank ("Drivers", 10)
     yank ("Cars", 4)
     yank ("Drivers", 11)
-    yank ("Cars", 22)
+    revert
+
     dump
-    #delete_table "Cars"
-    select "Cars"
+
+    select ("Cars", () -> (id <= 7))
 ]
 go
 
@@ -77,18 +84,21 @@ go
     create_database "peoplebook"
     use_database "peoplebook"
     create_table ("People", (integer id >>= key >>= autoincrement, float price))
-
+    write_transaction
     let integer i = 0
-    while (i < 100000) |=> [
+    while (i < 100) |=> [
         let float price = random (0, 10000)
         insert ("People", ("price": price))
         message ("Inserted row: " + i)
         i = i + 1
     ]
+    commit
 
     message "Creating index on price"
-    create_index ("PeopleByPrice", "People", "Price")
+    create_index ("PeopleByPrice", "People", "price")
     message "Done"
+    read_transaction
+    select "People"
 ]
 go
 
@@ -108,6 +118,7 @@ go
 
     message "Creating index on price"
     create_index ("PeopleByPrice", "People", "price")
+
     message "Done"
 ]
 go
@@ -131,21 +142,141 @@ use_database "peoplebook"
 go
 
 
-use_database "peoplebook"
-"People" >>= select (() -> (id > 200) && (price >< (300.0, 1000.0)) && ((name >>= match "No") || id <= 950))
+use_database "human_trafficking"
+"People" >>= select (() -> (id > 200) && (price >< (300.0, 1000.0)) && ((name >>= match "No") || id <= 950)) >>= collect
 go
 
 
-use_database "peoplebook"
-"People" >>= select (() -> ((id > 900) && (price >< (300.0, 1000.0)) && ((name >>= match "No") || id <= 950)) || (name >>= match "Lawehala"))
+use_database "human_trafficking"
+"People" >>= select (() -> ((id > 90000 || id < 5000) && (price >< (300.0, 1000.0)) && (name >>= match "No"))) >>= collect
+go
+
+use_database "human_trafficking"
+"People" >>= select (() -> ((price >< (300.0, 1000.0)))) >>= collect
 go
 
 
-use_database "peoplebook"
-"People" >>= select ((string name, float price) -> (id < 100))
+use_database "human_trafficking"
+read_transaction
+"People" >>= select (("id", "name", "price") -> (id < 100)) >>= collect
 go
 
 select ("People", () -> (name >>= match "Lawehala"))
 
+use_database "human_trafficking"
+select ("People", () -> ((id < 5000 || id > 95000) && price >< (6000.0, 8000.0))) >>= collect
+go
 
-exit
+let procedure c = ("a") -> (message "Hello " + a)
+c (1)
+c ("baby")
+go
+
+[
+    delete_database "screws"
+    create_database "screws"
+    use_database "screws"
+    create_table ("Manufacturers", (integer id >>= default 0 >>= key >>= autoincrement, string name >>= unique, string phone))
+    create_table ("Screws", (integer id >>= default 0 >>= key >>= autoincrement, string name >>= unique, integer manufacturer >>= reference ("Manufacturers", "id"), float price))
+    create_table ("Stock", (integer idScrew >>= reference ("Screws", "id"), integer stock >>= default 0))
+
+    write_transaction
+    insert ("Manufacturers", ("name": "ScrewYou Industries SRL", "phone": "0712456789"))
+    insert ("Manufacturers", ("name": "Leonardo Spaghetti Mechanics & Co.", "phone": "2124551342"))
+    insert ("Manufacturers", ("name": "Dedeman", "phone": "012028930214"))
+
+    insert ("Screws", ("name": "Simple screw", "manufacturer": 0, "price": 0.2))
+    insert ("Screws", ("name": "Fancy screw", "manufacturer": 0, "price": 0.45))
+    insert ("Screws", ("name": "Golden series airplane impeller structural shaft suspension rack reinforcement steel bar attachment screw", "manufacturer": 0, "price": 6.45))
+    insert ("Screws", ("name": "Torxx screw, 24mm", "manufacturer": 1, "price": 0.3))
+    insert ("Screws", ("name": "Expensive ass screw", "manufacturer": 1, "price": 2.3))
+    insert ("Screws", ("name": "Car screw", "manufacturer": 1, "price": 0.82))
+    insert ("Screws", ("name": "Bicycle wheel screw", "manufacturer": 1, "price": 0.57))
+    insert ("Screws", ("name": "Cheap screw", "manufacturer": 2, "price": 0.05))
+    insert ("Screws", ("name": "Wooden screw", "manufacturer": 2, "price": 0.09))
+
+    insert ("Stock", ("idScrew": 0, "stock": 23))
+    insert ("Stock", ("idScrew": 1, "stock": 10))
+    insert ("Stock", ("idScrew": 2, "stock": 7))
+    insert ("Stock", ("idScrew": 3, "stock": 88))
+    insert ("Stock", ("idScrew": 4, "stock": 2))
+    insert ("Stock", ("idScrew": 5, "stock": 12))
+    insert ("Stock", ("idScrew": 6, "stock": 12))
+    insert ("Stock", ("idScrew": 7, "stock": 501))
+    insert ("Stock", ("idScrew": 8, "stock": 29))
+    commit
+
+]
+go
+
+use_database "screws"
+"Screws" >>= select (() -> price < 0.8) >>= join ("Stock", (() -> idScrew == Screws.id)) >>= join ("Manufacturers", (() -> id == Screws.manufacturer)) >>= collect
+go
+
+use_database "screws"
+"Screws" >>= select (() -> price < 0.8) >>= join ("Stock", (("stock") -> idScrew == Screws.id)) >>= join ("Manufacturers", (("name", "phone") -> id == Screws.manufacturer)) >>= collect
+go
+
+use_database "screws"
+"Screws" >>= select (() -> price < 0.8) >>= collect
+go
+
+[
+    delete_database "students"
+    create_database "students"
+    use_database "students"
+    create_table ("Schools", (integer id >>= key >>= autoincrement, string name))
+    create_table ("Parents", (integer id >>= key >>= autoincrement, string name))
+    create_table ("Students", (integer id >>= key >>= autoincrement, string name, integer idSchool >>= reference ("Schools", "id")))
+    create_table ("StudentsParents", (integer idStudent >>= reference ("Students", "id"), integer idParent >>= reference ("Parents", "id")))
+    write_transaction
+
+    let integer n = 100000
+
+    let integer i = 0
+    while (i < n) |=> [
+        insert ("Schools", ("name": random_name))
+        insert ("Parents", ("name": random_name))
+        message ("Inserted school + parent: " + i)
+        i = i + 1
+    ]
+
+    i = 0
+    while (i < n) |=> [
+        let integer sch = random (0, n)
+        let integer par = random (0, n)
+        insert ("Students", ("name": random_name, "idSchool": sch))
+        insert ("StudentsParents", ("idStudent": i, "idParent": par))
+        message ("Inserted student + parent link: " + i)
+        i = i + 1
+    ]
+    commit
+
+    message "Done"
+]
+go
+
+use_database "students"
+select ("Students", ("name", "idSchool")) >>= collect
+go
+
+use_database "students"
+select "Students" >>= collect
+go
+
+use_database "students"
+select ("Students", ("id", "name")) >>= join ("Schools", (("name", "id") -> (id == Students.idSchool && id < 500 && (name >>= match "uk")))) >>= join ("StudentsParents", ("idParent") -> (idStudent == Students.id)) >>= join ("Parents", ("name" -> id == StudentsParents.idParent)) >>= collect
+go
+
+use_database "students"
+select ("Students", ("id", "name")) >>= join ("Schools", (("name") -> (id == Students.idSchool))) >>= join ("StudentsParents", ("idParent") -> (idStudent == Students.id)) >>= join ("Parents", ("name" -> id == StudentsParents.idParent)) >>= collect
+go
+
+use_database "students"
+"Parents" >>= select (() -> (name >>= match "Toti")) >>= join ("StudentsParents", ("idParent") -> idParent == Parents.id)) >>= join ("Students", ("name") -> (id == StudentsParents.idStudent && (name >>= match "Hik")))) >>= collect
+go
+
+
+use_database "students"
+select ("Schools", ("id", "name") -> name == "Loku") >>= collect
+go

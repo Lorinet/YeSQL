@@ -1,6 +1,6 @@
 use std::env;
 use std::process::exit;
-use yesql_server::database::data::Data;
+use yesql_server::engine::data::Data;
 use yesql_server::server;
 
 extern crate yesql_server;

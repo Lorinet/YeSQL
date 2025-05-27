@@ -77,7 +77,9 @@ fn main() -> anyhow::Result<()> {
                     println!("{:#?}", data)
                 }
             }
-            Err(err) => println!("Error: {:?}", err),
+            Err(err) => println!("Error: {:?}\nRaw response: {}", err, unsafe {
+                str::from_utf8_unchecked(&response)
+            }),
         }
     }
     //Ok(())

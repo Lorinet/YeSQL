@@ -1,5 +1,6 @@
-use crate::database::data::{Data, Procedure};
-use crate::database::query::{DataIndex, Filter, QueryCondition, QueryPipeline};
+use crate::engine::data::{Attributes, Data, Procedure, Variable};
+use crate::engine::query::{DataIndex, Filter, QueryCondition, QueryPipeline, QueryStage};
+use crate::engine::table::Table;
 use crate::script::dismangler::{unbracket_term, Operator, Term};
 use crate::script::executor::{ProgramContext, ProgramType};
 use anyhow::anyhow;
@@ -7,26 +8,25 @@ use canopydb::Tree;
 use fancy_regex::Regex;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use crate::database::Table;
 
 pub struct Idiot<'a> {
-    indexes_trees: &'a BTreeMap<String, DataIndex<'a>>,
-    rows_tree: &'a Tree<'a>,
+    trees_column_indices: &'a BTreeMap<String, (String, usize)>,
     primary_key: Option<String>,
+    table: &'a Table,
     context: Arc<Mutex<ProgramContext>>,
 }
 
 impl<'a> Idiot<'a> {
     pub fn new(
         context: Arc<Mutex<ProgramContext>>,
-        indexes_trees: &'a BTreeMap<String, DataIndex<'a>>,
-        rows_tree: &'a Tree<'a>,
+        table: &'a Table,
+        trees_column_indices: &'a BTreeMap<String, (String, usize)>,
         primary_key: Option<String>,
     ) -> Self {
         Self {
-            indexes_trees,
-            rows_tree,
+            trees_column_indices,
             primary_key,
+            table,
             context,
         }
     }
@@ -44,16 +44,25 @@ impl<'a> Idiot<'a> {
             (Term::Value { value, .. }, Term::Identifier { name, .. }) => {
                 (operator.mirror(), name.clone(), value)
             }
+            (Term::Identifier { name: mine, .. }, Term::Identifier { name: theirs, .. }) => (
+                operator,
+                mine.clone(),
+                &Data::Signature(Some(Box::new(Variable {
+                    name: theirs.clone(),
+                    data: Data::Opaque(None),
+                    attributes: Attributes::default(),
+                }))),
+            ),
             _ => match operator {
                 Operator::Stream => match (unbracket_term(left), unbracket_term(right)) {
                     (
                         Term::Identifier { name, .. },
                         Term::DoubleOperatorExpression {
                             left:
-                            Some(box Term::Identifier {
-                                name: special_filter,
-                                ..
-                            }),
+                                Some(box Term::Identifier {
+                                    name: special_filter,
+                                    ..
+                                }),
                             right: box Term::Value { value, .. },
                             operator: Operator::Apply,
                             ..
@@ -77,16 +86,21 @@ impl<'a> Idiot<'a> {
                     _ => return Err(anyhow!("Invalid query condition {:?} {:?}", operator, left)),
                 },
                 Operator::Between => match (unbracket_term(left), unbracket_term(right)) {
-                    (Term::Identifier { name, .. }, Term::DoubleOperatorExpression {
-                        left: Some(box Term::Value { value: start, .. }),
-                        right: box Term::Value { value: end, .. },
-                        operator: Operator::Yield,
-                        ..
-                    }) => {
-                        (operator.clone(), name.clone(), &Data::List(Some(Box::new(vec![start, end]))))
-                    }
+                    (
+                        Term::Identifier { name, .. },
+                        Term::DoubleOperatorExpression {
+                            left: Some(box Term::Value { value: start, .. }),
+                            right: box Term::Value { value: end, .. },
+                            operator: Operator::Yield,
+                            ..
+                        },
+                    ) => (
+                        operator.clone(),
+                        name.clone(),
+                        &Data::List(Some(Box::new(vec![start, end]))),
+                    ),
                     _ => return Err(anyhow!("Invalid range for between operator {:?}", right)),
-                }
+                },
                 _ => return Err(anyhow!("Invalid query condition {:?} {:?}", operator, left)),
             },
         };
@@ -98,49 +112,70 @@ impl<'a> Idiot<'a> {
                         list
                     ));
                 }
-                (QueryCondition::Range {
-                    begin: Some(list[0].clone()),
-                    end: Some(list[1].clone()),
+                (
+                    QueryCondition::Range {
+                        begin: Some(list[0].clone()),
+                        end: Some(list[1].clone()),
+                        begin_inclusive: true,
+                        end_inclusive: true,
+                    },
+                    false,
+                )
+            }
+            (Operator::Less, operand) => (
+                QueryCondition::Range {
+                    begin: None,
+                    end: Some(operand.clone()),
+                    begin_inclusive: false,
+                    end_inclusive: false,
+                },
+                false,
+            ),
+            (Operator::Greater, operand) => (
+                QueryCondition::Range {
+                    begin: Some(operand.clone()),
+                    end: None,
+                    begin_inclusive: false,
+                    end_inclusive: false,
+                },
+                false,
+            ),
+            (Operator::LessEqual, operand) => (
+                QueryCondition::Range {
+                    begin: None,
+                    end: Some(operand.clone()),
+                    begin_inclusive: false,
+                    end_inclusive: true,
+                },
+                false,
+            ),
+            (Operator::GreaterEqual, operand) => (
+                QueryCondition::Range {
+                    begin: Some(operand.clone()),
+                    end: None,
+                    begin_inclusive: true,
+                    end_inclusive: false,
+                },
+                false,
+            ),
+            (Operator::Equals, operand) => (
+                QueryCondition::Range {
+                    begin: Some(operand.clone()),
+                    end: Some(operand.clone()),
                     begin_inclusive: true,
                     end_inclusive: true,
-                }, false)
-            }
-            (Operator::Less, operand) => (QueryCondition::Range {
-                begin: None,
-                end: Some(operand.clone()),
-                begin_inclusive: false,
-                end_inclusive: false,
-            }, false),
-            (Operator::Greater, operand) => (QueryCondition::Range {
-                begin: Some(operand.clone()),
-                end: None,
-                begin_inclusive: false,
-                end_inclusive: false,
-            }, false),
-            (Operator::LessEqual, operand) => (QueryCondition::Range {
-                begin: None,
-                end: Some(operand.clone()),
-                begin_inclusive: false,
-                end_inclusive: true,
-            }, false),
-            (Operator::GreaterEqual, operand) => (QueryCondition::Range {
-                begin: Some(operand.clone()),
-                end: None,
-                begin_inclusive: true,
-                end_inclusive: false,
-            }, false),
-            (Operator::Equals, operand) => (QueryCondition::Range {
-                begin: Some(operand.clone()),
-                end: Some(operand.clone()),
-                begin_inclusive: true,
-                end_inclusive: true,
-            }, false),
-            (Operator::NotEquals, operand) => (QueryCondition::Range {
-                begin: Some(operand.clone()),
-                end: Some(operand.clone()),
-                begin_inclusive: true,
-                end_inclusive: true,
-            }, true),
+                },
+                false,
+            ),
+            (Operator::NotEquals, operand) => (
+                QueryCondition::Range {
+                    begin: Some(operand.clone()),
+                    end: Some(operand.clone()),
+                    begin_inclusive: true,
+                    end_inclusive: true,
+                },
+                true,
+            ),
             _ => {
                 return Err(anyhow!(
                     "Invalid query condition {:?} {:?}",
@@ -213,7 +248,7 @@ impl<'a> Idiot<'a> {
         })
     }
 
-    fn extract_filters(&self, tree: &ConditionTree) -> anyhow::Result<Vec<Filter<'a>>> {
+    fn extract_filters(&self, tree: &ConditionTree) -> anyhow::Result<Vec<Filter>> {
         match tree {
             ConditionTree::Or(a, b) => {
                 let a_filters = self.extract_filters(a)?;
@@ -225,16 +260,19 @@ impl<'a> Idiot<'a> {
                 condition,
                 negative,
             } => {
-                let index = self
-                    .indexes_trees
-                    .get(key_name.as_str())
-                    .ok_or_else(|| anyhow!("Index '{}' not found", key_name))?;
-                Ok(vec![Filter::new(
-                    &self.rows_tree,
-                    index,
-                    *negative,
-                    condition.clone(),
-                )?])
+                let (tree, index) = &self.trees_column_indices.get(key_name).ok_or(anyhow!(
+                    "Invalid key name: {} {:?}",
+                    key_name,
+                    self.trees_column_indices
+                ))?;
+                Ok(vec![Filter {
+                    filter_uid: 0,
+                    table_name: self.table.name.clone(),
+                    index_column_name: tree.clone(),
+                    column_index: *index,
+                    negative: *negative,
+                    condition: condition.clone(),
+                }])
             }
             _ => Err(anyhow!("Or subtree cannot contain ands")),
         }
@@ -243,8 +281,8 @@ impl<'a> Idiot<'a> {
     fn tree_to_pipeline(
         &self,
         tree: &ConditionTree,
-        stage: Option<QueryPipeline<'a>>,
-    ) -> anyhow::Result<QueryPipeline<'a>> {
+        stage: Option<QueryPipeline>,
+    ) -> anyhow::Result<QueryPipeline> {
         match tree {
             ConditionTree::And(a, b) => {
                 let mut stage_1 = self.tree_to_pipeline(a.as_ref(), None)?;
@@ -254,30 +292,96 @@ impl<'a> Idiot<'a> {
             }
             other => {
                 let mut filters = self.extract_filters(other)?;
-                let mut stage = stage.unwrap_or(QueryPipeline::new(vec![], None, None)?);
-                stage.alternatives.append(&mut filters);
-                stage.prioritise_skinny();
+                let mut stage = stage.unwrap_or(QueryPipeline::new_filter(vec![], None, None)?);
+                if let QueryStage::Filter { alternatives, .. } = &mut stage.stage {
+                    alternatives.append(&mut filters);
+                } else {
+                    panic!("Invalid stage");
+                }
                 Ok(stage)
             }
         }
     }
 
-    pub fn assemble_pipeline(&self, table: &Table, query: Procedure) -> anyhow::Result<QueryPipeline<'a>> {
+    pub fn assemble_pipeline(&self, query: Procedure) -> anyhow::Result<QueryPipeline> {
         if let Procedure::Code { signature, term } = query {
             let tree = self.transmogrify(&term)?.rejumble()?;
-            let mut pipeline = self.tree_to_pipeline(&tree, None)?.optimize();
+            let mut pipeline = self.tree_to_pipeline(&tree, None)?;
             if signature.len() > 0 {
                 let mut select = Vec::new();
                 for sig in signature {
-                    select.push(self.indexes_trees[sig.name.as_str()].column_index)
+                    select.push(self.trees_column_indices[sig.name.as_str()].1)
                 }
                 pipeline.active_fields = Some(select);
             }
-            pipeline.signature = Some(table.columns.clone());
+            let mut signature = self.table.columns.clone();
+            for sig in signature.iter_mut() {
+                sig.signature.name = self.table.name.clone() + "." + &sig.signature.name;
+            }
+            pipeline.signature = Some(signature);
             Ok(pipeline)
         } else {
             Err(anyhow!("Invalid query type"))
         }
+    }
+    pub fn projection(&self, fields: Option<Vec<String>>) -> anyhow::Result<QueryPipeline> {
+        let (index_column_name, column_index) = if let Some(primary_key) = &self.primary_key {
+            self.trees_column_indices
+                .get(primary_key)
+                .ok_or(anyhow!(
+                    "Could not find column {} in {:?}",
+                    primary_key,
+                    self.trees_column_indices
+                ))?
+                .clone()
+        } else {
+            // TODO: check this suspicious thing
+            (
+                self.table
+                    .columns
+                    .iter()
+                    .next()
+                    .unwrap()
+                    .signature
+                    .name
+                    .clone(),
+                0,
+            )
+        };
+        let filter = Filter {
+            filter_uid: 0,
+            table_name: self.table.name.clone(),
+            index_column_name,
+            column_index,
+            negative: false,
+            condition: QueryCondition::Range {
+                begin: None,
+                end: None,
+                begin_inclusive: true,
+                end_inclusive: true,
+            },
+        };
+        let mut signature = self.table.columns.clone();
+        for sig in signature.iter_mut() {
+            sig.signature.name = self.table.name.clone() + "." + &sig.signature.name;
+        }
+        let active_fields = fields.map(|fields| {
+            fields
+                .iter()
+                .map(|name| {
+                    self.table
+                        .columns
+                        .iter()
+                        .position(|c| c.signature.name == *name)
+                        .clone()
+                })
+                .filter(|x| x.is_some())
+                .map(|x| x.unwrap())
+                .collect::<Vec<_>>()
+        });
+        let pipeline =
+            QueryPipeline::new_filter(vec![filter], Some(signature), active_fields)?;
+        Ok(pipeline)
     }
 }
 
@@ -341,7 +445,11 @@ impl<'a> ConditionTree {
 
     fn get_filters(&self) -> anyhow::Result<Vec<ConditionTree>> {
         match self {
-            ConditionTree::Filter { key_name, condition, negative } => Ok(vec![self.clone()]),
+            ConditionTree::Filter {
+                key_name,
+                condition,
+                negative,
+            } => Ok(vec![self.clone()]),
 
             ConditionTree::Or(left, right) => {
                 let mut filters = left.get_filters()?;
@@ -390,10 +498,11 @@ impl<'a> ConditionTree {
                 let cnf_a = a.eversion()?;
                 let cnf_b = b.eversion()?;
                 Self::flatten_and(
-                    cnf_a.get_and_subtrees()
-                         .into_iter()
-                         .chain(cnf_b.get_and_subtrees().into_iter())
-                         .collect()
+                    cnf_a
+                        .get_and_subtrees()
+                        .into_iter()
+                        .chain(cnf_b.get_and_subtrees().into_iter())
+                        .collect(),
                 )
             }
             ConditionTree::Or(a, b) => {
@@ -420,12 +529,8 @@ impl<'a> ConditionTree {
 
                 Self::flatten_and(result_clauses)
             }
-            ConditionTree::Not(_) => {
-                Err(anyhow!("Cannot not, can i?"))
-            }
-            ConditionTree::Filter { .. } => {
-                Ok(self)
-            }
+            ConditionTree::Not(_) => Err(anyhow!("Cannot not, can i?")),
+            ConditionTree::Filter { .. } => Ok(self),
         }
     }
 

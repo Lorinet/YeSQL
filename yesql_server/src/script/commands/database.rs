@@ -1,16 +1,25 @@
-use crate::database::data::Data;
-pub(crate) use crate::database::{Database, DATA_FOLDER, LOADED_DATABASES};
+use crate::engine::data::Data;
+use crate::engine::{database::Database, DATA_FOLDER, LOADED_DATABASES};
 use crate::script::commands::database;
 use crate::script::executor::ProgramContext;
 use anyhow::anyhow;
 use std::fs;
 use std::sync::{Arc, Mutex};
+use send_wrapper::SendWrapper;
 
 pub fn create_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() != 1 {
         return Err(anyhow!("create_database takes exactly one argument"));
     }
     if let Data::String(Some(dbname)) = args.first().unwrap() {
+        let mut ctx_lock = context.lock().expect("Mutex error");
+        if ctx_lock.active_transaction.is_some() {
+            if let Ok(tranx) = Arc::try_unwrap(ctx_lock.active_transaction.take().unwrap()) {
+                SendWrapper::take(tranx).commit()?;
+            } else {
+                return Err(anyhow!("The requested operation cannot be made with an uncommitted transaction still floating around in the parent scope."));
+            }
+        }
         let file = DATA_FOLDER.join(dbname.to_string());
         let db = Database::new(&file)?;
         LOADED_DATABASES
@@ -27,7 +36,16 @@ pub fn use_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
     if args.len() != 1 {
         return Err(anyhow!("use_database takes exactly one argument"));
     }
+
     if let Data::String(Some(dbname)) = args.first().unwrap() {
+        let mut ctx_lock = context.lock().expect("Mutex error");
+        if ctx_lock.active_transaction.is_some() {
+            if let Ok(tranx) = Arc::try_unwrap(ctx_lock.active_transaction.take().unwrap()) {
+                SendWrapper::take(tranx).commit()?;
+            } else {
+                return Err(anyhow!("The requested operation cannot be made with an uncommitted transaction still floating around in the parent scope."));
+            }
+        }
         if !LOADED_DATABASES.lock().unwrap().contains_key(dbname) {
             let file = DATA_FOLDER.join(dbname.to_string());
             if file.exists() {
@@ -40,10 +58,8 @@ pub fn use_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
                 return Err(anyhow!("Database {} does not exist", dbname));
             }
         }
-        context
-            .lock()
-            .expect("Nutex error")
-            .set_active_database(Some(dbname))
+        ctx_lock
+            .active_database.replace(dbname.to_string());
     } else {
         return Err(anyhow!("use_database: no name specified"));
     }
@@ -55,16 +71,22 @@ pub fn delete_database(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> an
         return Err(anyhow!("use_database takes exactly one argument"));
     }
     if let Data::String(Some(dbname)) = args.first().unwrap() {
+        let mut ctx_lock = context.lock().expect("Mutex error");
+        if ctx_lock.active_transaction.is_some() {
+            if let Ok(tranx) = Arc::try_unwrap(ctx_lock.active_transaction.take().unwrap()) {
+                SendWrapper::take(tranx).commit()?;
+            } else {
+                return Err(anyhow!("The requested operation cannot be made with an uncommitted transaction still floating around in the parent scope."));
+            }
+        }
         let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
         if db_lock.contains_key(dbname) {
             db_lock.remove(dbname);
         }
         let file = DATA_FOLDER.join(dbname.to_string());
         fs::remove_dir_all(&file)?;
-        context
-            .lock()
-            .expect("Nutex error")
-            .set_active_database(None)
+        ctx_lock
+            .active_database.take();
     } else {
         return Err(anyhow!("use_database: no name specified"));
     }
@@ -89,7 +111,7 @@ pub fn dump(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Resul
     if args.len() != 0 {
         return Err(anyhow!("dump ain't taking no arguments"));
     }
-    if let Some(dbname) = context.lock().unwrap().get_active_database() {
+    if let Some(dbname) = context.lock().unwrap().active_database.as_deref() {
         let mut db_lock = database::LOADED_DATABASES.lock().expect("Mutex error");
         if !db_lock.contains_key(dbname) {
             return Err(anyhow!("read: database {} does not exist", dbname));

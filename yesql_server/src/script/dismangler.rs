@@ -1,5 +1,5 @@
-use crate::database::data::Data::Procedure;
-use crate::database::data::{Attributes, Data, Variable};
+use crate::engine::data::Data::Procedure;
+use crate::engine::data::{Attributes, Data, Variable};
 use anyhow::anyhow;
 use fancy_regex::Regex;
 use lazy_static::lazy_static;
@@ -642,7 +642,7 @@ fn identify_items(group: &Group<CodeWord>) -> anyhow::Result<Group<Term>> {
         static ref FLOAT: Regex =
             Regex::new("(?:(?<![\\w_&%$])-?([0-9]+)\\.([0-9]+)(?![\\w_&%$]))").unwrap();
         static ref STRING: Regex = Regex::new("\"((?:\\\\\\\"|[^\"])*)\"").unwrap();
-        static ref VARIABLE: Regex = Regex::new("(?:\\s*([\\w\\d_]+)\\s*)").unwrap();
+        static ref VARIABLE: Regex = Regex::new("(?:\\s*([\\w\\d_\\.]+)\\s*)").unwrap();
         static ref OPERATOR: Regex = Regex::new(
             "(?:\\s*(!=|\\|=>|><|\\+\\+|>>>|\\/!\\\\|\\\\\\$|\\$|->|:|>>=|==|=|&&|\\|\\||<<|>>|<=|<|>=|>|\\+|\\-|\\*|\\/|%|&|\\||\\^|!|~|,)?\\s*)"
         )

@@ -1,14 +1,20 @@
+use crate::engine::database::Database;
+use crate::engine::transaction::Transaction;
 use crate::script::executor::ProgramContext;
+use anyhow::anyhow;
 use lazy_static::lazy_static;
+use send_wrapper::SendWrapper;
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 mod control;
 mod data;
 mod database;
+mod index;
 mod insert;
 mod select;
 mod table;
-mod index;
+mod transaction;
 mod yank;
 
 lazy_static! {
@@ -37,12 +43,79 @@ lazy_static! {
         table.insert(String::from("inspect_table"), ProgramContext::from_function(None, "inspect_table", table::inspect_table));
         table.insert(String::from("insert"), ProgramContext::from_function(None, "insert", insert::insert));
         table.insert(String::from("select"), ProgramContext::from_function(None, "select", select::select));
+        table.insert(String::from("join"), ProgramContext::from_function(None, "join", select::join));
+        table.insert(String::from("collect"), ProgramContext::from_function(None, "collect", select::collect));
         table.insert(String::from("yank"), ProgramContext::from_function(None, "yank", yank::yank));
 
         table.insert(String::from("random"), ProgramContext::from_function(None, "random", data::random));
         table.insert(String::from("random_name"), ProgramContext::from_function(None, "random_name", data::random_name));
 
-        table.insert(String::from("filter_test"), ProgramContext::from_function(None, "filter_test", select::filter_test));
+        table.insert(String::from("read_transaction"), ProgramContext::from_function(None, "read_transaction", transaction::read_transaction));
+        table.insert(String::from("write_transaction"), ProgramContext::from_function(None, "write_transaction", transaction::write_transaction));
+        table.insert(String::from("commit"), ProgramContext::from_function(None, "commit", transaction::commit));
+        table.insert(String::from("revert"), ProgramContext::from_function(None, "revert", transaction::revert));
         table
     };
+}
+
+fn get_database_and_tranx<'a>(
+    context: Arc<Mutex<ProgramContext>>,
+    db_lock: &'a mut MutexGuard<BTreeMap<String, Database>>,
+) -> anyhow::Result<(&'a mut Database, Arc<SendWrapper<Transaction>>)> {
+    let mut ctx_lock = context.lock().expect("Mutex error");
+    let dbname = ctx_lock.active_database.clone();
+    if let Some(dbname) = dbname.as_deref() {
+        if !db_lock.contains_key(dbname) {
+            return Err(anyhow!("Database {} does not exist", dbname));
+        }
+        let db = db_lock.get_mut(dbname).unwrap();
+        if ctx_lock.active_transaction.is_none() {
+            ctx_lock.active_transaction = Some(Arc::new(SendWrapper::new(db.read_transaction()?)));
+        }
+        Ok((
+            db,
+            ctx_lock.active_transaction.as_ref().unwrap().clone(),
+        ))
+    } else {
+        Err(anyhow!("No active database"))
+    }
+}
+
+fn get_database_and_no_tranx<'a>(
+    context: Arc<Mutex<ProgramContext>>,
+    db_lock: &'a mut MutexGuard<BTreeMap<String, Database>>,
+) -> anyhow::Result<&'a mut Database> {
+    let mut ctx_lock = context.lock().expect("Mutex error");
+    let dbname = ctx_lock.active_database.clone();
+    if let Some(dbname) = dbname.as_deref() {
+        if !db_lock.contains_key(dbname) {
+            return Err(anyhow!("Database {} does not exist", dbname));
+        }
+        if ctx_lock.active_transaction.is_some() {
+            if let Ok(tranx) = Arc::try_unwrap(ctx_lock.active_transaction.take().unwrap()) {
+                SendWrapper::take(tranx).commit()?;
+            } else {
+                return Err(anyhow!("The requested operation cannot be made with an uncommitted transaction still floating around in the parent scope."));
+            }
+        }
+        Ok(db_lock.get_mut(dbname).unwrap())
+    } else {
+        Err(anyhow!("No active database"))
+    }
+}
+
+fn get_database<'a>(
+    context: Arc<Mutex<ProgramContext>>,
+    db_lock: &'a mut MutexGuard<BTreeMap<String, Database>>,
+) -> anyhow::Result<&'a mut Database> {
+    let ctx_lock = context.lock().expect("Mutex error");
+    let dbname = ctx_lock.active_database.clone();
+    if let Some(dbname) = dbname.as_deref() {
+        if !db_lock.contains_key(dbname) {
+            return Err(anyhow!("Database {} does not exist", dbname));
+        }
+        Ok(db_lock.get_mut(dbname).unwrap())
+    } else {
+        Err(anyhow!("No active database"))
+    }
 }
