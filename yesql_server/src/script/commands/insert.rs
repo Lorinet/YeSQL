@@ -1,4 +1,6 @@
-use crate::database::data::{Data, Variable};
+use crate::engine::data::{Data, Variable};
+use crate::engine::{lock_loaded_databases, LOADED_DATABASES};
+use crate::script::commands;
 use crate::script::commands::database;
 use crate::script::executor::ProgramContext;
 use anyhow::anyhow;
@@ -9,17 +11,10 @@ pub fn insert(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
     if args.len() != 2 {
         return Err(anyhow!("insert: takes exactly 2 arguments"));
     }
-
-    if let (Some(dbname), Data::String(Some(tablename))) = (
-        context.lock().unwrap().get_active_database(),
-        args.first().unwrap(),
-    ) {
-        let mut db_lock = database::LOADED_DATABASES.lock().expect("Mutex error");
-        if !db_lock.contains_key(dbname) {
-            return Err(anyhow!("insert: database {} does not exist", dbname));
-        }
-        let db = db_lock.get_mut(dbname).unwrap();
-        let cap = db.get_max_key(tablename)?.map(|key| key + 1);
+    if let Data::String(Some(tablename)) = args.first().unwrap() {
+        let mut db_lock = lock_loaded_databases();
+        let (db, tran) = commands::get_database_and_tranx(context, &mut db_lock)?;
+        let cap = db.get_max_key(&tran, tablename)?.map(|key| key + 1);
         let signature = db
             .get_table(tablename)?
             .columns
@@ -28,7 +23,7 @@ pub fn insert(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
             .map(|col| col.signature)
             .collect::<Vec<_>>();
         let values = vec![typecheck_row(signature.as_slice(), args[1].clone(), cap)?];
-        db.insert(tablename.as_ref(), values)?;
+        db.insert(&tran, tablename.as_ref(), values)?;
         Ok(args[1].clone())
     } else {
         Err(anyhow!("insert: no active database"))

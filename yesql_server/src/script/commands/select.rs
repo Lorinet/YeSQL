@@ -1,5 +1,7 @@
-use crate::database::data::Data;
-use crate::database::query::QueryPipeline;
+use crate::engine;
+use crate::engine::data::{Data, Opaque};
+use crate::engine::lock_loaded_databases;
+use crate::script::commands;
 use crate::script::commands::database;
 use crate::script::executor::ProgramContext;
 use anyhow::anyhow;
@@ -7,22 +9,57 @@ use std::sync::{Arc, Mutex};
 
 pub fn select(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() < 1 || args.len() > 2 {
-        return Err(anyhow!("read: takes exactly 1 or 2 arguments"));
+        return Err(anyhow!("select: takes exactly 1 or 2 arguments"));
     }
-    if let (Some(dbname), Data::String(Some(tablename))) = (
-        context.lock().unwrap().get_active_database(),
-        &args[0],
-    ) {
-        let mut db_lock = database::LOADED_DATABASES.lock().expect("Mutex error");
-        if !db_lock.contains_key(dbname) {
-            return Err(anyhow!("read: database {} does not exist", dbname));
-        }
-        let db = db_lock.get_mut(dbname).unwrap();
-        let result = if let Some(filter) = args.get(1) {
-            db.filter(context.clone(), tablename.as_str(), filter.clone())?
-        } else {
-            db.select(tablename.as_str())?
-        };
+    if let Data::String(Some(tablename)) = &args[0] {
+        let mut db_lock = lock_loaded_databases();
+        let (db, tran) = commands::get_database_and_tranx(context.clone(), &mut db_lock)?;
+        let result = db.create_select(
+            &tran,
+            context.clone(),
+            tablename.as_str(),
+            args.get(1).cloned(),
+        )?;
+        Ok(Data::Opaque(Some(Opaque::QueryPipeline(result))))
+    } else {
+        Err(anyhow!("select: no active database"))
+    }
+}
+
+pub fn join(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    println!("join: {:?}", args);
+    if args.len() != 3 {
+        return Err(anyhow!("join: takes exactly 3 arguments"));
+    }
+    if let (
+        Data::Opaque(Some(Opaque::QueryPipeline(left))),
+        Data::String(Some(tablename)),
+        join_filter,
+    ) = (&args[0], &args[1], &args[2])
+    {
+        let mut db_lock = lock_loaded_databases();
+        let (db, tran) = commands::get_database_and_tranx(context.clone(), &mut db_lock)?;
+        let result = db.create_join(
+            &tran,
+            context.clone(),
+            left.clone(),
+            tablename.as_str(),
+            join_filter.clone(),
+        )?;
+        Ok(Data::Opaque(Some(Opaque::QueryPipeline(result))))
+    } else {
+        Err(anyhow!("join: no active database"))
+    }
+}
+
+pub fn collect(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    if args.len() != 1 {
+        return Err(anyhow!("colelct: takes exactly 1 argument"));
+    }
+    if let Data::Opaque(Some(Opaque::QueryPipeline(pipeline))) = &args[0] {
+        let mut db_lock = lock_loaded_databases();
+        let (db, tran) = commands::get_database_and_tranx(context.clone(), &mut db_lock)?;
+        let result = db.run_query(&tran, pipeline.clone())?;
         Ok(Data::List(Some(Box::new(
             result
                 .iter()
@@ -32,18 +69,4 @@ pub fn select(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
     } else {
         Err(anyhow!("read: no active database"))
     }
-}
-
-pub fn filter_test(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
-    let mut db_lock = database::LOADED_DATABASES.lock().expect("Mutex error");
-    let db = db_lock.get_mut("indexdb").unwrap();
-
-    let result = db.filter(context.clone(), "Cars", args[0].clone())?;
-
-    Ok(Data::List(Some(Box::new(
-        result
-            .iter()
-            .map(|row| Data::List(Some(Box::new(row.iter().cloned().collect()))))
-            .collect(),
-    ))))
 }

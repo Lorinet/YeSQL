@@ -1,21 +1,18 @@
-use crate::database::LOADED_DATABASES;
-use crate::database::{data::Data, Column, Table};
-use crate::script::commands::{database, index};
+use std::ops::DerefMut;
+use crate::engine::data::Data;
+use crate::engine::table::{Column, Table};
+use crate::engine::{lock_loaded_databases, LOADED_DATABASES};
+use crate::script::commands;
+use crate::script::commands::index;
 use crate::script::executor::ProgramContext;
 use anyhow::anyhow;
 use std::sync::{Arc, Mutex};
-use crate::database::data::{Attributes, Variable};
+use send_wrapper::SendWrapper;
 
 pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() != 2 {
         return Err(anyhow!("create_table takes exactly 2 arguments"));
     }
-    let context_lock = context.lock().expect("Mutex error");
-    let dbname = context_lock
-        .get_active_database()
-        .ok_or(anyhow!("no active database"))?
-        .to_string();
-    drop(context_lock);
     let table_name = args[0].as_string().unwrap();
     let signatures = match &args[1] {
         Data::List(value) => {
@@ -33,9 +30,9 @@ pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
     };
     let mut mandatory_indexes = Vec::new();
     {
-        let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
-        let mut db = db_lock.get_mut(dbname.as_str()).ok_or(anyhow!("Database {} doex not exist", dbname))?;
-
+        let mut db_lock = lock_loaded_databases();
+        let db = commands::get_database_and_no_tranx(context.clone(), &mut db_lock)?;
+        println!("GO");
         let mut columns = Vec::new();
         let mut primary_key = None;
         for signature in signatures {
@@ -56,6 +53,7 @@ pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
                 return Err(anyhow!("invalid column signature"));
             }
         }
+        println!("GOO");
         let table = Table {
             name: table_name.clone(),
             index_to: None,
@@ -63,11 +61,24 @@ pub fn create_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
             columns,
             indexes: Vec::new(),
         };
-        db.create_table(table)?;
+        
+        let tran = db.write_transaction()?;
+        db.create_table(&tran, table)?;
+        drop(db_lock);
+        tran.commit()?;
     }
     for index in mandatory_indexes {
-        index::create_index(context.clone(), &[Data::String(Some(format!("{}_by_{}", &table_name, &index.name))), Data::String(Some(table_name.clone())), Data::String(Some(index.name.clone()))])?;
+        println!("AA");
+        index::create_index(
+            context.clone(),
+            &[
+                Data::String(Some(format!("{}_by_{}", &table_name, &index.name))),
+                Data::String(Some(table_name.clone())),
+                Data::String(Some(index.name.clone())),
+            ],
+        )?;
     }
+    println!("BB");
     Ok(args[1].clone())
 }
 
@@ -75,12 +86,13 @@ pub fn delete_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
     if args.len() != 1 {
         return Err(anyhow!("delete_table takes exactly one argument"));
     }
-    if let (Some(dbname), Data::String(Some(tablename))) = (
-        context.lock().unwrap().get_active_database(),
-        args.first().unwrap(),
-    ) {
-        let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
-        db_lock.get_mut(dbname).ok_or(anyhow!("Database {} does not exist", dbname))?.delete_table(tablename, true)?;
+    if let Data::String(Some(tablename)) = args.first().unwrap() {
+        let mut db_lock = lock_loaded_databases();
+        let db = commands::get_database_and_no_tranx(context, &mut db_lock)?;
+        let tran = db.write_transaction()?;
+        db.delete_table(&tran, tablename, true)?;
+        drop(db_lock);
+        tran.commit()?;
     } else {
         return Err(anyhow!("delete_table: no name specified"));
     }
@@ -91,40 +103,26 @@ pub fn get_tables(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow:
     if args.len() != 0 {
         return Err(anyhow!("get_tables ain't taking no arguments"));
     }
-    if let Some(dbname) = context.lock().unwrap().get_active_database() {
-        let tables;
-        let db_lock = LOADED_DATABASES.lock().expect("Mutex error");
-        if db_lock.contains_key(dbname) {
-            tables = db_lock.get(dbname).unwrap().get_tables()?;
-        } else {
-            return Err(anyhow!("Database {} does not exist", dbname));
-        }
-        Ok(Data::List(Some(Box::new(
-            tables
-                .iter()
-                .map(|tab| Data::String(Some(tab.name.clone())))
-                .collect::<Vec<_>>(),
-        ))))
-    } else {
-        Err(anyhow!("get_tables: no active database"))
-    }
+    let mut db_lock = lock_loaded_databases();
+    let db = commands::get_database(context, &mut db_lock)?;
+    let tables = db.get_tables()?;
+    Ok(Data::List(Some(Box::new(
+        tables
+            .iter()
+            .map(|tab| Data::String(Some(tab.name.clone())))
+            .collect::<Vec<_>>(),
+    ))))
 }
 
 pub fn inspect_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() != 1 {
         return Err(anyhow!("inspect_table requires exactly 1 argument"));
     }
-    if let (Some(dbname), Data::String(Some(tablename))) = (
-        context.lock().unwrap().get_active_database(),
-        args.first().unwrap(),
-    ) {
-        let table;
-        let db_lock = LOADED_DATABASES.lock().expect("Mutex error");
-        if db_lock.contains_key(dbname) {
-            table = db_lock.get(dbname).unwrap().get_table(tablename)?;
-        } else {
-            return Err(anyhow!("Database {} does not exist", dbname));
-        }
+    if let Data::String(Some(tablename)) = args.first().unwrap() {
+        let mut db_lock = lock_loaded_databases();
+        let db = commands::get_database(context, &mut db_lock)?;
+        let table = db.get_table(tablename)?;
+
         Ok(Data::List(Some(Box::new(
             table
                 .columns
@@ -133,6 +131,6 @@ pub fn inspect_table(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyh
                 .collect::<Vec<_>>(),
         ))))
     } else {
-        Err(anyhow!("inspect_table: no active database"))
+        Err(anyhow!("inspect_table: provide table name as argument"))
     }
 }

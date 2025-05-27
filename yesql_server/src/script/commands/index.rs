@@ -1,33 +1,48 @@
-use std::sync::{Arc, Mutex};
-use anyhow::anyhow;
-use crate::database::data::{Attributes, Data, Variable};
-use crate::database::{Column, Table, LOADED_DATABASES};
+use std::ops::DerefMut;
+use crate::engine::data::{Attributes, Data, Variable};
+use crate::engine::table::{Column, Table};
+use crate::engine::{lock_loaded_databases, LOADED_DATABASES};
+use crate::script::commands;
 use crate::script::executor::ProgramContext;
+use anyhow::anyhow;
+use std::sync::{Arc, Mutex};
+use send_wrapper::SendWrapper;
 
 pub fn create_index(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() != 3 {
-        return Err(anyhow!("create_index takes exactly 4 arguments: index name, table name, column name"));
+        return Err(anyhow!(
+            "create_index takes exactly 4 arguments: index name, table name, column name"
+        ));
     }
-    let context_lock = context.lock().expect("Mutex error");
-    let dbname = context_lock
-        .get_active_database()
-        .ok_or(anyhow!("no active database"))?
-        .to_string();
-    drop(context_lock);
+
     let index_name = args[0].as_string().unwrap();
     let table_name = args[1].as_string().unwrap();
     let column_name = args[2].as_string().unwrap();
 
-    let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
-    let mut db = db_lock.get_mut(dbname.as_str()).ok_or(anyhow!("Database {} doex not exist", dbname))?;
+    let mut db_lock = lock_loaded_databases();
+    let db = commands::get_database_and_no_tranx(context, &mut db_lock)?;
+
     let mut table = db.get_table(table_name.as_str())?.clone();
-    let column = table.columns.iter().find(|col| col.signature.name == column_name).ok_or(anyhow!("Column {} in table {} not found!", column_name, table_name))?;
+    let column = table
+        .columns
+        .iter()
+        .find(|col| col.signature.name == column_name)
+        .ok_or(anyhow!(
+            "Column {} in table {} not found!",
+            column_name,
+            table_name
+        ))?;
 
     for index in &table.indexes {
         let possible_dupe = db.get_table(index)?;
         if let Some((_, col_id)) = &possible_dupe.columns[0].signature.attributes.reference {
             if col_id == &column.id {
-                return Err(anyhow!("Index {} already exists for column {} for table {}, cannot make dupe indexes!", index, &column.signature.name, &table.name));
+                return Err(anyhow!(
+                    "Index {} already exists for column {} for table {}, cannot make dupe indexes!",
+                    index,
+                    &column.signature.name,
+                    &table.name
+                ));
             }
         }
     }
@@ -44,8 +59,8 @@ pub fn create_index(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
                     unique: true,
                     reference: Some((table_name.clone(), column.id)),
                     ..Attributes::default()
-                }
-            }
+                },
+            },
         },
         Column {
             id: db.create_id(),
@@ -53,8 +68,8 @@ pub fn create_index(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
                 name: String::from("row_id"),
                 data: Data::Integer(None),
                 attributes: Attributes::default(),
-            }
-        }
+            },
+        },
     ];
     let index = Table {
         name: index_name.clone(),
@@ -63,10 +78,14 @@ pub fn create_index(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
         columns,
         indexes: Vec::new(),
     };
-    db.create_table(index)?;
+    // TODO: check just how insane this is
+    let tran = db.write_transaction()?;
+    db.create_table(&tran, index)?;
     table.indexes.push(index_name.clone());
-    db.modify_table(table)?;
-    db.update_indexes(table_name.as_str())?;
+    db.modify_table(&tran, table)?;
+    db.update_indexes(&tran, table_name.as_str())?;
+    drop(db_lock);
+    tran.commit()?;
     Ok(args[1].clone())
 }
 
@@ -74,12 +93,10 @@ pub fn delete_index(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyho
     if args.len() != 1 {
         return Err(anyhow!("delete_index takes exactly one argument"));
     }
-    if let (Some(dbname), Data::String(Some(tablename))) = (
-        context.lock().unwrap().get_active_database(),
-        args.first().unwrap(),
-    ) {
-        let mut db_lock = LOADED_DATABASES.lock().expect("Mutex error");
-        db_lock.get_mut(dbname).ok_or(anyhow!("Database {} does not exist", dbname))?.delete_table(tablename, false)?;
+    if let Data::String(Some(tablename)) = args.first().unwrap() {
+        let mut db_lock = lock_loaded_databases();
+        let (db, tran) = commands::get_database_and_tranx(context, &mut db_lock)?;
+        db.delete_table(&tran, tablename, false)?;
     } else {
         return Err(anyhow!("delete_index: no name specified"));
     }

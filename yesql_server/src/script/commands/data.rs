@@ -1,5 +1,5 @@
-use crate::database::data::{Attributes, Data};
-use crate::database::LOADED_DATABASES;
+use crate::engine::data::{Attributes, Data};
+use crate::engine::LOADED_DATABASES;
 use crate::script::executor::ProgramContext;
 use anyhow::anyhow;
 use rand::Rng;
@@ -101,7 +101,7 @@ pub fn reference(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::
         return Err(anyhow!("default: expected 2 arguments"));
     }
     if let (Some(dbname), Data::Signature(Some(sig)), Some(tablename), Some(columnname)) = (
-        context.lock().unwrap().get_active_database(),
+        context.lock().unwrap().active_database.as_deref(),
         &args[0],
         &args[1].as_string(),
         &args[2].as_string(),

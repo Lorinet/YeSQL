@@ -5,6 +5,7 @@ use std::cmp::PartialEq;
 use std::collections::BTreeMap;
 use std::hash::Hash;
 use anyhow::anyhow;
+use crate::engine::query::QueryPipeline;
 
 pub type ID = u64;
 pub type Row = Vec<Data>;
@@ -29,6 +30,8 @@ pub enum Data {
     Map(Option<Box<BTreeMap<Data, Data>>>),
     #[serde(rename = "\u{0009}")]
     Procedure(Option<Box<Procedure>>),
+    #[serde(skip)]
+    Opaque(Option<Opaque>),
 }
 
 impl Eq for Data {}
@@ -45,6 +48,7 @@ impl PartialEq for Data {
             Data::List(a) => a.clone().map(|bx| bx.as_ref().clone()) == other.as_array(),
             Data::Map(a) => a.clone().map(|bx| bx.as_ref().clone()) == other.as_map(),
             Data::Procedure(a) => a.clone().map(|bx| bx.as_ref().clone()) == other.as_procedure(),
+            _ => false,
         }
     }
 }
@@ -62,8 +66,7 @@ impl PartialOrd for Data {
                 .clone()
                 .map(|bx| bx.as_ref().clone())
                 .partial_cmp(&other.as_array()),
-            Data::Map(a) => None,
-            Data::Procedure(a) => None,
+            _ => None,
         }
     }
 }
@@ -119,6 +122,7 @@ impl Data {
             Data::Signature(Some(_)) => true,
             Data::List(Some(_)) => true,
             Data::Map(Some(_)) => true,
+            Data::Opaque(Some(_)) => true,
             _ => false,
         }
     }
@@ -140,6 +144,7 @@ impl Data {
             Data::Procedure(procedure) => value
                 .as_procedure()
                 .map(|val| Self::Procedure(Some(Box::new(val)))),
+            _ => None,
         }
     }
 
@@ -153,7 +158,8 @@ impl Data {
             Self::Signature(_) => Data::Signature(None),
             Self::List(_) => Data::List(None),
             Self::Map(_) => Data::Map(None),
-            Data::Procedure(_) => Data::Procedure(None),
+            Self::Procedure(_) => Data::Procedure(None),
+            Self::Opaque(_) => Data::Opaque(None),
         }
     }
 
@@ -170,7 +176,7 @@ impl Data {
             Data::Signature(signature) => {
                 signature.as_ref().map(|sig| sig.data.as_string()).flatten()
             }
-            Data::Procedure(procedure) => None,
+            _ => None,
         }
     }
 
@@ -194,7 +200,7 @@ impl Data {
             Data::Signature(signature) => {
                 signature.as_ref().map(|sig| sig.data.as_bool()).flatten()
             }
-            Data::Procedure(procedure) => None,
+            _ => None,
         }
     }
 
@@ -209,7 +215,7 @@ impl Data {
             Data::List { .. } => None,
             Data::Map { .. } => None,
             Data::Signature(signature) => signature.as_ref().map(|sig| sig.data.as_i64()).flatten(),
-            Data::Procedure(procedure) => None,
+            _ => None,
         }
     }
 
@@ -224,7 +230,7 @@ impl Data {
             Data::List { .. } => None,
             Data::Map { .. } => None,
             Data::Signature(signature) => signature.as_ref().map(|sig| sig.data.as_f64()).flatten(),
-            Data::Procedure(procedure) => None,
+            _ => None,
         }
     }
 
@@ -301,7 +307,6 @@ impl Data {
             Data::Float(flt) => flt
                 .map(|a| DateTime::from_timestamp_millis(a as i64).map(|dt| dt.naive_local()))
                 .flatten(),
-            Data::Logical(bool) => None,
             Data::DateTime(dtm) => dtm.clone(),
             Data::List { .. } => None,
             Data::Map { .. } => None,
@@ -309,7 +314,7 @@ impl Data {
                 .as_ref()
                 .map(|sig| sig.data.as_date_time())
                 .flatten(),
-            Data::Procedure(procedure) => None,
+            _ => None,
         }
     }
 
@@ -425,4 +430,9 @@ impl Attributes {
 pub fn bytes_to_row(bytes: impl AsRef<[u8]>) -> Result<Row, serde_cbor::Error> {
     let row: Row = serde_cbor::from_slice(bytes.as_ref())?;
     Ok(row)
+}
+
+#[derive(Clone, Debug)]
+pub enum Opaque {
+    QueryPipeline(QueryPipeline)
 }

@@ -1,0 +1,173 @@
+use crate::engine::data::{Data, Opaque, Row};
+use crate::engine::database::Database;
+use crate::engine::query;
+use crate::engine::query::{DataIndex, QueryPipeline};
+use crate::engine::transaction::Transaction;
+use crate::script::executor::ProgramContext;
+use anyhow::anyhow;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+
+impl Database {
+    pub fn get_all(&mut self, tx: &Transaction, table: &str) -> anyhow::Result<Vec<Row>> {
+        let table = self
+            .tables
+            .iter()
+            .find(|t| t.name == table)
+            .ok_or(anyhow!("Table {} not found", table))?;
+        let mut results = Vec::new();
+        let table_tree_name = (if table.index_to.is_some() {
+            String::from("index_")
+        } else {
+            String::from("table_")
+        }) + &table.name;
+        let table_tree = tx
+            .get_tree(table_tree_name.as_bytes())?
+            .ok_or(anyhow!("Table records not found"))?;
+        let rows_tree = tx
+            .get_tree("data".as_bytes())?
+            .ok_or(anyhow!("Table records not found"))?;
+        for key in table_tree.iter()? {
+            let row_ids = key?.1;
+            let row_ids = row_ids.chunks_exact(8).collect::<Vec<_>>();
+            for row_id in row_ids {
+                results.push(serde_cbor::from_slice::<Row>(
+                    rows_tree.get(row_id)?.unwrap().as_ref(),
+                )?)
+            }
+        }
+        Ok(results)
+    }
+
+    pub fn run_query(
+        &mut self,
+        tx: &Transaction,
+        pipeline: QueryPipeline,
+    ) -> anyhow::Result<Vec<Row>> {
+        let rows_tree = tx
+            .get_tree("data".as_bytes())?
+            .ok_or(anyhow!("Table records not found"))?;
+        let mut indexes_trees = BTreeMap::new();
+        let table_names = pipeline.table_names();
+        for table_name in table_names {
+            let table = self.get_table(table_name.as_str())?;
+            let indexes_of = self.get_columns_indexes(&tx, &table)?;
+            for (ix, (tree_name, tree)) in indexes_of {
+                indexes_trees.insert(
+                    table.name.clone() + "." + &table.columns[ix].signature.name,
+                    DataIndex {
+                        tree,
+                        tree_name,
+                        column_index: ix,
+                        index: true,
+                    },
+                );
+            }
+            for (column_index, col) in table.columns.iter().enumerate() {
+                let name = col.signature.name.clone();
+                let name = table.name.clone() + "." + &name;
+                if !indexes_trees.contains_key(&name) {
+                    let tree_name = (String::from("table_") + &table.name);
+                    let tree = tx
+                        .get_tree(tree_name.as_bytes())?
+                        .ok_or(anyhow!("Table primary key tree not found"))?;
+                    let index =
+                        table.primary_key.is_some() && table.primary_key.clone().unwrap() == col.id;
+                    indexes_trees.insert(
+                        name,
+                        DataIndex {
+                            tree,
+                            tree_name,
+                            column_index,
+                            index,
+                        },
+                    );
+                }
+            }
+        }
+        Ok(pipeline.collect(&rows_tree, &indexes_trees, &HashMap::new())?)
+    }
+
+    pub fn create_join(
+        &mut self,
+        tx: &Transaction,
+        context: Arc<Mutex<ProgramContext>>,
+        left: QueryPipeline,
+        table: &str,
+        right: Data,
+    ) -> anyhow::Result<QueryPipeline> {
+        let right = self.create_select(tx, context, table, Some(right))?;
+        let joinage = QueryPipeline::new_join(left, right, false, false)?;
+        Ok(joinage)
+    }
+
+    pub fn create_select(
+        &mut self,
+        tx: &Transaction,
+        context: Arc<Mutex<ProgramContext>>,
+        table: &str,
+        filter: Option<Data>,
+    ) -> anyhow::Result<QueryPipeline> {
+        let table = self
+            .tables
+            .iter()
+            .find(|t| t.name == table)
+            .ok_or(anyhow!("Table {} not found", table))?;
+        let mut indexes_trees = self
+            .get_columns_indexes(&tx, &table)?
+            .into_iter()
+            .map(|(ix, (tree_name, tree))| {
+                (
+                    table.columns[ix].signature.name.clone(),
+                    DataIndex {
+                        tree,
+                        tree_name,
+                        column_index: ix,
+                        index: true,
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        for (column_index, col) in table.columns.iter().enumerate() {
+            let name = col.signature.name.clone();
+            if !indexes_trees.contains_key(&name) {
+                let tree_name = (String::from("table_") + &table.name);
+                let tree = tx
+                    .get_tree(tree_name.as_bytes())?
+                    .ok_or(anyhow!("Table primary key tree not found"))?;
+                let index =
+                    table.primary_key.is_some() && table.primary_key.clone().unwrap() == col.id;
+                indexes_trees.insert(
+                    name.clone(),
+                    DataIndex {
+                        tree,
+                        tree_name,
+                        column_index,
+                        index,
+                    },
+                );
+            }
+        }
+        let trees_column_indices = indexes_trees
+            .iter()
+            .map(|(col, src)| (col.clone(), (col.clone(), src.column_index)))
+            .collect::<BTreeMap<_, _>>();
+        let idiot = query::optimizer::Idiot::new(
+            context,
+            table,
+            &trees_column_indices,
+            Some(String::from("id")),
+        );
+        println!("FILTER: {:#?}", filter);
+        let pipeline = match filter {
+            Some(Data::Procedure(Some(filter))) => idiot.assemble_pipeline(*filter)?,
+            Some(Data::List(Some(proj))) => idiot.projection(proj.iter().map(|data| data.as_string()).collect())?,
+            Some(Data::String(Some(proj))) => idiot.projection(Some(vec![proj.clone()]))?,
+            None => idiot.projection(None)?,
+            _ => {
+                return Err(anyhow!("Invalid filter condition"));
+            }
+        };
+        Ok(pipeline)
+    }
+}

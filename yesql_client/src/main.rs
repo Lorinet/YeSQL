@@ -14,7 +14,7 @@ use std::path::Path;
 use std::process::exit;
 use serde_error::Error;
 use yesql_server;
-use yesql_server::database::data::Data;
+use yesql_server::engine::data::Data;
 
 fn main() -> anyhow::Result<()> {
     let args = env::args().collect::<Vec<_>>();
@@ -78,7 +78,9 @@ fn main() -> anyhow::Result<()> {
                     println!("{:#?}", data)
                 }
             }
-            Err(err) => println!("Error: {:?}", err),
+            Err(err) => println!("Error: {:?}\nRaw response: {}", err, unsafe {
+                str::from_utf8_unchecked(&response)
+            }),
         }
 
         let mut databases = String::from("get_databases");
