@@ -295,6 +295,8 @@ impl Console {
             }
         self.change_suggestion("");
     }
+    /// Completes the current suggestion
+
 
     /// Writes a string to the screen, correctly handling line wraparound
     pub fn write(&mut self, text: &str) -> usize {
