@@ -58,7 +58,7 @@ go
 
     dump
 
-    select ("Cars", () -> (id <= 7))
+    select ("Cars", () -> (id <= 7)) >>= collect
 ]
 go
 
@@ -173,7 +173,7 @@ c ("baby")
 go
 
 [
-    delete_database "screws"
+    #delete_database "screws"
     create_database "screws"
     use_database "screws"
     create_table ("Manufacturers", (integer id >>= default 0 >>= key >>= autoincrement, string name >>= unique, string phone))
