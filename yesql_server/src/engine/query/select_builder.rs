@@ -1,22 +1,25 @@
 use crate::engine::data::{Attributes, Data, Procedure, Variable};
-use crate::engine::query::{DataIndex, Filter, QueryCondition, QueryPipeline, QueryStage};
+use crate::engine::query::{Filter};
 use crate::engine::table::Table;
 use crate::script::dismangler::{unbracket_term, Operator, Term};
 use crate::script::executor::{ProgramContext, ProgramType};
 use anyhow::anyhow;
 use canopydb::Tree;
+use super::data_index::DataIndex;
 use fancy_regex::Regex;
+use super::filter::{QueryCondition};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use crate::engine::query::pipeline::{QueryPipeline, QueryStage};
 
-pub struct Idiot<'a> {
+pub struct SelectBuilder<'a> {
     trees_column_indices: &'a BTreeMap<String, (String, usize)>,
     primary_key: Option<String>,
     table: &'a Table,
     context: Arc<Mutex<ProgramContext>>,
 }
 
-impl<'a> Idiot<'a> {
+impl<'a> SelectBuilder<'a> {
     pub fn new(
         context: Arc<Mutex<ProgramContext>>,
         table: &'a Table,
@@ -314,9 +317,9 @@ impl<'a> Idiot<'a> {
                 }
                 pipeline.active_fields = Some(select);
             }
-            let mut signature = self.table.columns.clone();
+            let mut signature = self.table.columns.clone().into_iter().map(|col| col.signature).collect::<Vec<_>>();
             for sig in signature.iter_mut() {
-                sig.signature.name = self.table.name.clone() + "." + &sig.signature.name;
+                sig.name = self.table.name.clone() + "." + &sig.name;
             }
             pipeline.signature = Some(signature);
             Ok(pipeline)
@@ -361,9 +364,9 @@ impl<'a> Idiot<'a> {
                 end_inclusive: true,
             },
         };
-        let mut signature = self.table.columns.clone();
+        let mut signature = self.table.columns.clone().into_iter().map(|col| col.signature).collect::<Vec<_>>();
         for sig in signature.iter_mut() {
-            sig.signature.name = self.table.name.clone() + "." + &sig.signature.name;
+            sig.name = self.table.name.clone() + "." + &sig.name;
         }
         let active_fields = fields.map(|fields| {
             fields
@@ -379,8 +382,7 @@ impl<'a> Idiot<'a> {
                 .map(|x| x.unwrap())
                 .collect::<Vec<_>>()
         });
-        let pipeline =
-            QueryPipeline::new_filter(vec![filter], Some(signature), active_fields)?;
+        let pipeline = QueryPipeline::new_filter(vec![filter], Some(signature), active_fields)?;
         Ok(pipeline)
     }
 }

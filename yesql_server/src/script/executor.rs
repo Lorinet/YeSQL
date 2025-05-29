@@ -257,7 +257,10 @@ impl ProgramContext {
                 operator => {
                     let val = Self::evaluate_term(context.clone(), term.as_ref())?;
                     match operator {
-                        Operator::Subtract => {
+                        Operator::Subtract => Self::option_to_result(-val, *line),
+                        Operator::Not => Self::option_to_result(!val, *line),
+                        Operator::BitwiseNot => Self::option_to_result(!val, *line),
+                        /*Operator::Subtract => {
                             if let Data::Integer(Some(int)) = val {
                                 Ok(Data::Integer(Some(-int)))
                             } else if let Data::Float(Some(flt)) = val {
@@ -293,7 +296,7 @@ impl ProgramContext {
                                     line: *line,
                                 }))
                             }
-                        }
+                        }*/
                         _ => Err(anyhow!(RuntimeError {
                             kind: RuntimeErrorKind::InvalidOperator,
                             line: *line,
@@ -628,7 +631,7 @@ impl ProgramContext {
                         })),
                     }
                 }
-                _ => Self::math(
+                _ => Self::math_v2(
                     operator.clone(),
                     Self::evaluate_term(context.clone(), left.as_ref().unwrap())?,
                     Self::evaluate_term(context.clone(), right.as_ref())?,
@@ -690,6 +693,43 @@ impl ProgramContext {
             kind: RuntimeErrorKind::InvalidOperator,
             line,
         }))
+    }
+    
+    fn math_v2(operator: Operator, left: Data, right: Data, line: usize) -> anyhow::Result<Data>{
+        match left {
+            Data::Logical(Some(left)) => match operator {
+                Operator::Equals => Self::option_to_result(right.as_bool().map(|right| Data::Logical(Some(left == right))), line),
+                Operator::NotEquals => Self::option_to_result(right.as_bool().map(|right| Data::Logical(Some(left != right))), line),
+                Operator::And => Self::option_to_result(right.as_bool().map(|right| Data::Logical(Some(left && right))), line),
+                Operator::Or => Self::option_to_result(right.as_bool().map(|right| Data::Logical(Some(left || right))), line),
+                _ => Err(anyhow!(RuntimeError {
+                        kind: RuntimeErrorKind::InvalidOperator,
+                        line,
+                    })),
+            }
+            left => match operator {
+                Operator::Equals => Ok(Data::Logical(Some(left == right))),
+                Operator::NotEquals => Ok(Data::Logical(Some(left != right))),
+                Operator::Less => Ok(Data::Logical(Some(left < right))),
+                Operator::LessEqual => Ok(Data::Logical(Some(left <= right))),
+                Operator::Greater => Ok(Data::Logical(Some(left > right))),
+                Operator::GreaterEqual => Ok(Data::Logical(Some(left >= right))),
+                Operator::Add => Self::option_to_result(left + right, line),
+                Operator::Subtract => Self::option_to_result(left - right, line),
+                Operator::Multiply => Self::option_to_result(left * right, line),
+                Operator::Divide => Self::option_to_result(left / right, line),
+                Operator::Remainder => Self::option_to_result(left % right, line),
+                Operator::BitwiseAnd => Self::option_to_result(left & right, line),
+                Operator::BitwiseOr => Self::option_to_result(left | right, line),
+                Operator::BitwiseXor => Self::option_to_result(left ^ right, line),
+                Operator::ShiftLeft => Self::option_to_result(left << right, line),
+                Operator::ShiftRight => Self::option_to_result(left >> right, line),
+                _ => Err(anyhow!(RuntimeError {
+                        kind: RuntimeErrorKind::InvalidOperator,
+                        line,
+                    })),
+            }
+        }
     }
 
     /// Does math

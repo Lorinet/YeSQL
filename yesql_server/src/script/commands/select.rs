@@ -45,10 +45,85 @@ pub fn join(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Resul
             left.clone(),
             tablename.as_str(),
             join_filter.clone(),
+            false,
+            false,
         )?;
         Ok(Data::Opaque(Some(Opaque::QueryPipeline(result))))
     } else {
         Err(anyhow!("join: no active database"))
+    }
+}
+
+pub fn left_join(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    println!("join: {:?}", args);
+    if args.len() != 3 {
+        return Err(anyhow!("join: takes exactly 3 arguments"));
+    }
+    if let (
+        Data::Opaque(Some(Opaque::QueryPipeline(left))),
+        Data::String(Some(tablename)),
+        join_filter,
+    ) = (&args[0], &args[1], &args[2])
+    {
+        let mut db_lock = lock_loaded_databases();
+        let (db, tran) = commands::get_database_and_tranx(context.clone(), &mut db_lock)?;
+        let result = db.create_join(
+            &tran,
+            context.clone(),
+            left.clone(),
+            tablename.as_str(),
+            join_filter.clone(),
+            true,
+            false,
+        )?;
+        Ok(Data::Opaque(Some(Opaque::QueryPipeline(result))))
+    } else {
+        Err(anyhow!("join: no active database"))
+    }
+}
+
+
+pub fn reduce(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    println!("reduce: {:?}", args);
+    if args.len() != 2 {
+        return Err(anyhow!("reduce: takes exactly 2 arguments"));
+    }
+    if let (
+        Data::Opaque(Some(Opaque::QueryPipeline(left))),
+        reduction_proc,
+    ) = (&args[0], &args[1])
+    {
+        let mut db_lock = lock_loaded_databases();
+        let (db, tran) = commands::get_database_and_tranx(context.clone(), &mut db_lock)?;
+        let result = db.create_reduce(
+            left.clone(),
+            reduction_proc.clone(),
+        )?;
+        Ok(Data::Opaque(Some(Opaque::QueryPipeline(result))))
+    } else {
+        Err(anyhow!("reduce: no active database"))
+    }
+}
+
+pub fn sort(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    println!("sort: {:?}", args);
+    if args.len() != 2 {
+        return Err(anyhow!("reduce: takes exactly 2 arguments"));
+    }
+    if let (
+        Data::Opaque(Some(Opaque::QueryPipeline(left))),
+        sort_proc,
+    ) = (&args[0], &args[1])
+    {
+        let mut db_lock = lock_loaded_databases();
+        let (db, tran) = commands::get_database_and_tranx(context.clone(), &mut db_lock)?;
+        let result = db.create_sort(
+            left.clone(),
+            sort_proc.clone(),
+        )?;
+        Ok(Data::Opaque(Some(Opaque::QueryPipeline(result))))
+    } else {
+        Err(anyhow!("sort: no active database"))
     }
 }
 

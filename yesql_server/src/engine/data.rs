@@ -1,11 +1,12 @@
+use crate::engine::query::pipeline::QueryPipeline;
 use crate::script::dismangler;
+use anyhow::anyhow;
 use chrono::{DateTime, NaiveDateTime};
 use serde::{Deserialize, Serialize, Serializer};
 use std::cmp::PartialEq;
 use std::collections::BTreeMap;
 use std::hash::Hash;
-use anyhow::anyhow;
-use crate::engine::query::QueryPipeline;
+use std::ops::{Add, AddAssign, BitAnd, BitOr, BitXor, Div, Mul, Neg, Not, Rem, Shl, Shr, Sub};
 
 pub type ID = u64;
 pub type Row = Vec<Data>;
@@ -49,6 +50,210 @@ impl PartialEq for Data {
             Data::Map(a) => a.clone().map(|bx| bx.as_ref().clone()) == other.as_map(),
             Data::Procedure(a) => a.clone().map(|bx| bx.as_ref().clone()) == other.as_procedure(),
             _ => false,
+        }
+    }
+}
+
+impl Add for Data {
+    type Output = Option<Data>;
+
+    fn add(self, rhs: Self) -> Self::Output {
+        match self {
+            Data::String(a) => a
+                .and_then(|s| rhs.as_string().map(|t| s + &t))
+                .map(|s| Data::String(Some(s))),
+            Data::Integer(a) => a
+                .and_then(|s| rhs.as_i64().map(|t| s + t))
+                .map(|s| Data::Integer(Some(s))),
+            Data::Float(a) => a
+                .and_then(|s| rhs.as_f64().map(|t| s + t))
+                .map(|s| Data::Float(Some(s))),
+            Data::DateTime(a) => a
+                .and_then(|s| {
+                    rhs.as_date_time()
+                        .map(|t| s.add(t - NaiveDateTime::from_timestamp(0, 0)))
+                })
+                .map(|s| Data::DateTime(Some(s))),
+            Data::List(a) => a
+                .and_then(|s| {
+                    rhs.as_array().map(|t| {
+                        let mut new = s.clone();
+                        new.extend(t.into_iter());
+                        new
+                    })
+                })
+                .map(|s| Data::List(Some(s))),
+            Data::Map(a) => a
+                .and_then(|s| {
+                    rhs.as_map().map(|t| {
+                        let mut new = s.clone();
+                        new.extend(t.into_iter());
+                        new
+                    })
+                })
+                .map(|s| Data::Map(Some(s))),
+            _ => None,
+        }
+    }
+}
+
+impl Sub for Data {
+    type Output = Option<Data>;
+
+    fn sub(self, rhs: Self) -> Self::Output {
+        match self {
+            Data::Integer(a) => a
+                .and_then(|s| rhs.as_i64().map(|t| s - t))
+                .map(|s| Data::Integer(Some(s))),
+            Data::Float(a) => a
+                .and_then(|s| rhs.as_f64().map(|t| s - t))
+                .map(|s| Data::Float(Some(s))),
+            Data::DateTime(a) => a
+                .and_then(|s| {
+                    rhs.as_date_time()
+                        .map(|t| s.sub(t - NaiveDateTime::from_timestamp(0, 0)))
+                })
+                .map(|s| Data::DateTime(Some(s))),
+            _ => None,
+        }
+    }
+}
+
+impl Mul for Data {
+    type Output = Option<Data>;
+
+    fn mul(self, rhs: Self) -> Self::Output {
+        match self {
+            Data::Integer(a) => a
+                .and_then(|s| rhs.as_i64().map(|t| s * t))
+                .map(|s| Data::Integer(Some(s))),
+            Data::Float(a) => a
+                .and_then(|s| rhs.as_f64().map(|t| s * t))
+                .map(|s| Data::Float(Some(s))),
+            _ => None,
+        }
+    }
+}
+
+impl Div for Data {
+    type Output = Option<Data>;
+
+    fn div(self, rhs: Self) -> Self::Output {
+        match self {
+            Data::Integer(a) => a
+                .and_then(|s| rhs.as_i64().map(|t| s / t))
+                .map(|s| Data::Integer(Some(s))),
+            Data::Float(a) => a
+                .and_then(|s| rhs.as_f64().map(|t| s / t))
+                .map(|s| Data::Float(Some(s))),
+            _ => None,
+        }
+    }
+}
+
+impl Rem for Data {
+    type Output = Option<Data>;
+
+    fn rem(self, rhs: Self) -> Self::Output {
+        match self {
+            Data::Integer(a) => a
+                .and_then(|s| rhs.as_i64().map(|t| s % t))
+                .map(|s| Data::Integer(Some(s))),
+            Data::Float(a) => a
+                .and_then(|s| rhs.as_f64().map(|t| s % t))
+                .map(|s| Data::Float(Some(s))),
+            _ => None,
+        }
+    }
+}
+
+impl BitAnd for Data {
+    type Output = Option<Data>;
+
+    fn bitand(self, rhs: Self) -> Self::Output {
+        match self {
+            Data::Integer(a) => a
+                .and_then(|s| rhs.as_i64().map(|t| s & t))
+                .map(|s| Data::Integer(Some(s))),
+            _ => None,
+        }
+    }
+}
+
+impl BitOr for Data {
+    type Output = Option<Data>;
+
+    fn bitor(self, rhs: Self) -> Self::Output {
+        match self {
+            Data::Integer(a) => a
+                .and_then(|s| rhs.as_i64().map(|t| s | t))
+                .map(|s| Data::Integer(Some(s))),
+            _ => None,
+        }
+    }
+}
+
+impl BitXor for Data {
+    type Output = Option<Data>;
+
+    fn bitxor(self, rhs: Self) -> Self::Output {
+        match self {
+            Data::Integer(a) => a
+                .and_then(|s| rhs.as_i64().map(|t| s ^ t))
+                .map(|s| Data::Integer(Some(s))),
+            _ => None,
+        }
+    }
+}
+
+impl Neg for Data {
+    type Output = Option<Data>;
+
+    fn neg(self) -> Self::Output {
+        match self {
+            Data::Integer(a) => Some(Data::Integer(a.map(|s| -s))),
+
+            Data::Float(a) => Some(Data::Float(a.map(|s| -s))),
+            _ => None,
+        }
+    }
+}
+
+impl Not for Data {
+    type Output = Option<Data>;
+
+    fn not(self) -> Self::Output {
+        match self {
+            Data::Integer(a) => Some(Data::Integer(a.map(|s| !s))),
+
+            Data::Logical(a) => Some(Data::Logical(a.map(|s| !s))),
+            _ => None,
+        }
+    }
+}
+
+impl Shl for Data {
+    type Output = Option<Data>;
+
+    fn shl(self, rhs: Self) -> Self::Output {
+        match self {
+            Data::Integer(a) => a
+                .and_then(|s| rhs.as_i64().map(|t| s << t))
+                .map(|s| Data::Integer(Some(s))),
+            _ => None,
+        }
+    }
+}
+
+impl Shr for Data {
+    type Output = Option<Data>;
+
+    fn shr(self, rhs: Self) -> Self::Output {
+        match self {
+            Data::Integer(a) => a
+                .and_then(|s| rhs.as_i64().map(|t| s >> t))
+                .map(|s| Data::Integer(Some(s))),
+            _ => None,
         }
     }
 }
@@ -126,7 +331,6 @@ impl Data {
             _ => false,
         }
     }
-
 
     /// Tries to cast the value to the type of the reference, returns None if it fails
     pub fn try_cast(reference: &Data, value: &Data) -> Option<Data> {
@@ -434,5 +638,5 @@ pub fn bytes_to_row(bytes: impl AsRef<[u8]>) -> Result<Row, serde_cbor::Error> {
 
 #[derive(Clone, Debug)]
 pub enum Opaque {
-    QueryPipeline(QueryPipeline)
+    QueryPipeline(QueryPipeline),
 }

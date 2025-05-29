@@ -10,6 +10,8 @@ pub enum QueryError {
     InvalidData,
     InvalidFilterState,
     InvalidJoinState,
+    InvalidReductionState,
+    InvalidSortState,
 }
 
 impl Display for QueryError {
@@ -20,6 +22,8 @@ impl Display for QueryError {
             Self::InvalidData => write!(f, "Invalid data"),
             Self::InvalidFilterState => write!(f, "Invalid filter state"),
             Self::InvalidJoinState => write!(f, "Invalid join state"),
+            Self::InvalidReductionState => write!(f, "Invalid reduction state"),
+            Self::InvalidSortState => write!(f, "Invalid sort state"),
         }
     }
 }

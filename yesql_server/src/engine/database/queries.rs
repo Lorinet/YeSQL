@@ -1,12 +1,15 @@
 use crate::engine::data::{Data, Opaque, Row};
 use crate::engine::database::Database;
 use crate::engine::query;
-use crate::engine::query::{DataIndex, QueryPipeline};
+use crate::engine::query::{data_index::DataIndex};
 use crate::engine::transaction::Transaction;
 use crate::script::executor::ProgramContext;
 use anyhow::anyhow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
+use crate::engine::query::pipeline::QueryPipeline;
+use crate::engine::query::reduction_builder::ReductionBuilder;
+use crate::engine::query::sort_builder::SortBuilder;
 
 impl Database {
     pub fn get_all(&mut self, tx: &Transaction, table: &str) -> anyhow::Result<Vec<Row>> {
@@ -95,10 +98,38 @@ impl Database {
         left: QueryPipeline,
         table: &str,
         right: Data,
+        left_inclusive: bool,
+        right_inclusive: bool,
     ) -> anyhow::Result<QueryPipeline> {
         let right = self.create_select(tx, context, table, Some(right))?;
-        let joinage = QueryPipeline::new_join(left, right, false, false)?;
+        let joinage = QueryPipeline::new_join(left, right, left_inclusive, right_inclusive)?;
         Ok(joinage)
+    }
+    
+    pub fn create_reduce(
+        &mut self,
+        next: QueryPipeline,
+        condition: Data,
+    ) -> anyhow::Result<QueryPipeline> {
+        let idiot = ReductionBuilder::new(next);
+        if let Data::Procedure(Some(proc)) = condition {
+            idiot.assemble_pipeline(*proc)
+        } else {
+            Err(anyhow!("Invalid reduction procedure: {:?}", condition))
+        }
+    }
+
+    pub fn create_sort(
+        &mut self,
+        next: QueryPipeline,
+        condition: Data,
+    ) -> anyhow::Result<QueryPipeline> {
+        let idiot = SortBuilder::new(next);
+        if let Data::Procedure(Some(proc)) = condition {
+            idiot.assemble_pipeline(*proc)
+        } else {
+            Err(anyhow!("Invalid reduction procedure: {:?}", condition))
+        }
     }
 
     pub fn create_select(
@@ -152,7 +183,7 @@ impl Database {
             .iter()
             .map(|(col, src)| (col.clone(), (col.clone(), src.column_index)))
             .collect::<BTreeMap<_, _>>();
-        let idiot = query::optimizer::Idiot::new(
+        let idiot = query::select_builder::SelectBuilder::new(
             context,
             table,
             &trees_column_indices,

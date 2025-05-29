@@ -44,6 +44,9 @@ lazy_static! {
         table.insert(String::from("insert"), ProgramContext::from_function(None, "insert", insert::insert));
         table.insert(String::from("select"), ProgramContext::from_function(None, "select", select::select));
         table.insert(String::from("join"), ProgramContext::from_function(None, "join", select::join));
+        table.insert(String::from("left_join"), ProgramContext::from_function(None, "left_join", select::left_join));
+        table.insert(String::from("reduce"), ProgramContext::from_function(None, "reduce", select::reduce));
+        table.insert(String::from("sort"), ProgramContext::from_function(None, "sort", select::sort));
         table.insert(String::from("collect"), ProgramContext::from_function(None, "collect", select::collect));
         table.insert(String::from("yank"), ProgramContext::from_function(None, "yank", yank::yank));
 

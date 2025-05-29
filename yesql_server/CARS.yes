@@ -137,8 +137,8 @@ use_database "peoplebook"
 "People" >>= select (() -> (name >>= match "kaka"))
 go
 
-use_database "peoplebook"
-"People" >>= select (() -> name != "Kima" && !(name >>= match "hino"))
+use_database "human_trafficking"
+"People" >>= select (() -> name != "Kima" && !(name >>= match "hino")) >>= collect
 go
 
 
@@ -179,6 +179,7 @@ go
     create_table ("Manufacturers", (integer id >>= default 0 >>= key >>= autoincrement, string name >>= unique, string phone))
     create_table ("Screws", (integer id >>= default 0 >>= key >>= autoincrement, string name >>= unique, integer manufacturer >>= reference ("Manufacturers", "id"), float price))
     create_table ("Stock", (integer idScrew >>= reference ("Screws", "id"), integer stock >>= default 0))
+    create_table ("Client", (integer id >>= default 0 >>= key >>= autoincrement, string name, float budget))
 
     write_transaction
     insert ("Manufacturers", ("name": "ScrewYou Industries SRL", "phone": "0712456789"))
@@ -195,15 +196,20 @@ go
     insert ("Screws", ("name": "Cheap screw", "manufacturer": 2, "price": 0.05))
     insert ("Screws", ("name": "Wooden screw", "manufacturer": 2, "price": 0.09))
 
-    insert ("Stock", ("idScrew": 0, "stock": 23))
+    #insert ("Stock", ("idScrew": 0, "stock": 23))
     insert ("Stock", ("idScrew": 1, "stock": 10))
     insert ("Stock", ("idScrew": 2, "stock": 7))
     insert ("Stock", ("idScrew": 3, "stock": 88))
     insert ("Stock", ("idScrew": 4, "stock": 2))
     insert ("Stock", ("idScrew": 5, "stock": 12))
     insert ("Stock", ("idScrew": 6, "stock": 12))
-    insert ("Stock", ("idScrew": 7, "stock": 501))
+    #insert ("Stock", ("idScrew": 7, "stock": 501))
     insert ("Stock", ("idScrew": 8, "stock": 29))
+
+    insert ("Client", ("name": "Pali bacsi", "budget": 5.0))
+    insert ("Client", ("name": "Minecrosoft SRL", "budget": 4950.0))
+    insert ("Client", ("name": "Suzuki Aerospace Engineering Corp.", "budget": 9000000.0))
+    insert ("Client", ("name": "Dr. Sandu Ciorba", "budget": 679.4))
     commit
 
 ]
@@ -214,11 +220,19 @@ use_database "screws"
 go
 
 use_database "screws"
-"Screws" >>= select (() -> price < 0.8) >>= join ("Stock", (("stock") -> idScrew == Screws.id)) >>= join ("Manufacturers", (("name", "phone") -> id == Screws.manufacturer)) >>= collect
+"Screws" >>= select (() -> price < 0.8) >>= left_join ("Stock", (("stock") -> idScrew == Screws.id)) >>= join ("Manufacturers", (("name", "phone") -> id == Screws.manufacturer)) >>= sort (() -> (Screws.manufacturer >>= ascending, Screws.price >>= descending)) >>= collect
 go
 
 use_database "screws"
-"Screws" >>= select (() -> price < 0.8) >>= collect
+"Screws" >>= select (() -> price < 0.8) >>= sort (() -> (Screws.id >>= ascending)) >>= collect
+go
+
+use_database "screws"
+"Screws" >>= select >>= join ("Manufacturers", ("name") -> id == Screws.manufacturer) >>= reduce (("Manufacturers.name") -> (Screws.price >>= maximum, Screws.id >>= count, Screws.price >>= average)) >>= join ("Client", (("name") -> budget > Screws.price.maximum)) >>= collect
+go
+
+use_database "screws"
+"Screws" >>= select >>= reduce (("Manufacturers.name") -> (Screws.price >>= sum, Screws.id >>= count, Screws.price >>= average)) >>= collect
 go
 
 [
@@ -273,13 +287,22 @@ select ("Students", ("id", "name")) >>= join ("Schools", (("name") -> (id == Stu
 go
 
 use_database "students"
-select ("Students", ("id", "name")) >>= join ("Schools", (("name") -> (id == Students.idSchool))) >>= collect
+select ("Students", ("id", "name")) >>= join ("Schools", (("name") -> (id == Students.idSchool))) >>= reduce (("Schools.name") -> (Students.id >>= count)) >>= reduce (() -> (Students.id.count >>= average)) >>= collect
+go
+
+use_database "students"
+select ("Students", ("id", "name")) >>= join ("Schools", (("name") -> (id == Students.idSchool))) >>= reduce (("Schools.name") -> (Students.id >>= count)) >>= sort (() -> (Students.id.count >>= ascending)) >>= collect
 go
 
 
 use_database "students"
 "Parents" >>= select (() -> (name >>= match "Toti")) >>= join ("StudentsParents", ("idParent") -> idParent == Parents.id)) >>= join ("Students", ("name") -> (id == StudentsParents.idStudent && (name >>= match "Hik")))) >>= collect
 go
+
+use_database "students"
+"Parents" >>= select (() -> (name >>= match "He Ko Ki Ta Toti La")) >>= join ("StudentsParents", () -> idParent == Parents.id)) >>= join ("Students", ("name") -> (id == StudentsParents.idStudent && (name >>= match "inikawa")))) >>= collect
+go
+
 
 
 use_database "students"

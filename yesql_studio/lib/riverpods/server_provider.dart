@@ -62,9 +62,10 @@ class ServerNotifier extends StateNotifier<ServerState> {
   Future<void> useServer(String name) async {
     List<Server> servers = await getServers();
     Server? db = servers.where((serv) => serv.name == name).firstOrNull;
-    /*if (db == null) {
-      throw Exception("Server ${name} does not exist!");
-    }*/
+    if (db == null) {
+      //throw Exception("Server ${name} does not exist!");
+      db = Server(name: "test", host: "localhost", port: 1234, user: "", password: "");
+    }
     state = ServerState(server: db);
   }
 }

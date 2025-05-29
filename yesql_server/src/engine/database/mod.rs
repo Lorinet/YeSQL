@@ -6,7 +6,6 @@ mod tables;
 
 use crate::engine;
 use crate::engine::data::{Attributes, Data, Row, Variable, ID};
-use crate::engine::query::{DataIndex, Filter, QueryCondition, QueryPipeline};
 use crate::engine::table::Table;
 use crate::engine::transaction::{Transaction, TransactionType};
 use crate::script::executor::ProgramContext;
