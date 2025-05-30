@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_code_editor/flutter_code_editor.dart';
 import 'package:flutter_highlight/themes/arduino-light.dart';
@@ -30,26 +33,15 @@ class StudioScreen extends ConsumerStatefulWidget {
 }
 
 class _StudioScreenState extends ConsumerState<StudioScreen> {
-  final TabbedViewController tabbedViewController = TabbedViewController([
-    TabData(text: "Tab 1", leading: codeTabIcon, content: codePage()),
-    TabData(text: "Tab 2", leading: dataTabIcon),
-  ]);
+  late final CodeController codeController;
+  late final TabbedViewController tabbedViewController;
 
   @override
   void initState() {
     super.initState();
-    windowManager.maximize();
-  }
-/*
-  static Widget dataPage() => StatefulBuilder(builder: (context, setState) {
-    return TableView.builder(columnBuilder: TableSpanBuilder(),)
-  });*/
-
-  static Widget codePage() => StatefulBuilder(
-    builder: (context, setState) {
-      CodeController codeController = CodeController(
-        language: yesql,
-        text: """
+     codeController = CodeController(
+      language: yesql,
+      text: """
 [
     delete_database "students"
     create_database "students"
@@ -90,7 +82,22 @@ use_database "screws"
 go
 
       """,
-      );
+    );
+
+    tabbedViewController = TabbedViewController([
+      TabData(text: "Tab 1", leading: codeTabIcon, content: codePage()),
+      TabData(text: "Tab 2", leading: dataTabIcon),
+    ]);
+
+    windowManager.maximize();
+  }
+/*
+  static Widget dataPage() => StatefulBuilder(builder: (context, setState) {
+    return TableView.builder(columnBuilder: TableSpanBuilder(),)
+  });*/
+
+  Widget codePage() => StatefulBuilder(
+    builder: (context, setState) {
       return Column(
         children: [
           Container(
@@ -99,10 +106,31 @@ go
             child: Row(
               children: [
                 Button(
-                  onPressed: () {
-                    /*String selection = codeController.code.text.substring(codeController.selection.baseOffset, codeController.selection.extentOffset);
-                    debugPrint(selection);*/
-                    debugPrint(DataInterop.decodeTestRows().toString());
+                  onPressed: () async {
+                    final selection = codeController.selection.textInside(codeController.text);
+
+                    final codeToRun = selection.trim().isEmpty
+                        ? codeController.text
+                        : selection;
+
+                    final result = await runRustClient(codeToRun);
+
+                    // Add new tab with result
+                    tabbedViewController.addTab(
+                      TabData(
+                        text: "Output",
+                        content: SingleChildScrollView(
+                          padding: const EdgeInsets.all(16),
+                          child: Text(
+                            result,
+                            style: const TextStyle(
+                              fontFamily: 'FiraCode',
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
                   },
                   variant: ButtonVariant.toolbarButton,
                   width: 22,
@@ -126,7 +154,7 @@ go
                     fontFamily: "FiraCode",
                     fontSize: 16,
                   ),
-                  lineNumberStyle: GutterStyle(
+                  gutterStyle: GutterStyle(
                     textStyle: const TextStyle(
                       fontFamily: "FiraCode",
                       fontSize: 16,
@@ -276,4 +304,26 @@ go
       ),
     );
   }
+
+  Future<String> runRustClient(String code) async {
+    try {
+      var serv = ref.watch(serverProvider).server;
+      final process = await Process.start('yesql_client', ["${serv!.host}:${serv.port}", "-r"]);
+
+      process.stdin.writeln(code);
+      await process.stdin.close();
+
+      final output = await process.stdout.transform(utf8.decoder).join();
+      final errors = await process.stderr.transform(utf8.decoder).join();
+
+      if (errors.isNotEmpty) {
+        return "Error:\n$errors";
+      }
+
+      return output;
+    } catch (e) {
+      return "Failed to run Rust client:\n$e";
+    }
+  }
+
 }
