@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:yesql_studio/app/colors.dart';
 import 'package:yesql_studio/app/fonts.dart';
 import 'package:yesql_studio/app/router.dart';
 import 'package:yesql_studio/ui/button.dart';
+import 'package:yesql_studio/ui/popup.dart';
+import 'package:yesql_studio/ui/text_box.dart';
 
 import '../../data/server.dart';
 import '../../riverpods/server_provider.dart';
@@ -19,10 +23,13 @@ class WelcomeScreen extends ConsumerStatefulWidget {
 }
 
 class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
+  FToast ftoast = FToast();
+
   @override
   void initState() {
     super.initState();
     windowManager.setSize(Size(800, 600));
+    ftoast.init(context);
   }
 
   @override
@@ -59,37 +66,20 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
             const WidgetSpacer(),
             Expanded(
               child: SingleChildScrollView(
-                child: Column(
-                  children: [
-                    _databaseTile(
-                      Server(
-                        name: "Database 1",
-                        host: "localhost",
-                        port: 1234,
-                        user: "",
-                        password: "",
-                      ),
+                child: ref
+                    .watch(getServers)
+                    .when(
+                      data:
+                          (servers) => Column(
+                            children: [
+                              for (Server server in servers) ...[
+                                _databaseTile(server),
+                              ],
+                            ],
+                          ),
+                      loading: () => const CircularProgressIndicator(),
+                      error: (err, _) => Text(err.toString()),
                     ),
-                    _databaseTile(
-                      Server(
-                        name: "Database 2",
-                        host: "localhost",
-                        port: 1234,
-                        user: "",
-                        password: "",
-                      ),
-                    ),
-                    _databaseTile(
-                      Server(
-                        name: "Database 3",
-                        host: "localhost",
-                        port: 1234,
-                        user: "",
-                        password: "",
-                      ),
-                    ),
-                  ],
-                ),
               ),
             ),
             SizedBox(
@@ -123,15 +113,19 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
 
   Widget _databaseTile(Server server) => GestureDetector(
     onTap: () async {
-      await ref.read(serverProvider.notifier).useServer(server.name);
-      Navigator.of(context).pushReplacementNamed(AppRouter.studio);
+      try {
+        await ref.read(useServer(server.name).future);
+        Navigator.of(context).pushReplacementNamed(AppRouter.studio);
+      } catch (err) {
+        ftoast.showToast(child: Popup(success: false, text: err.toString()));
+      }
     },
     child: Container(
       padding: const EdgeInsets.all(16),
       margin: const EdgeInsets.only(bottom: 12),
       width: double.infinity,
       decoration: BoxDecoration(
-        color: AppColors.background,
+        color: AppColors.backgroundPopup,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
@@ -158,25 +152,94 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
   );
 
   void _showAddDatabaseDialog() {
-    showDialog(context: context, builder: (context) => AlertDialog(icon: PhosphorIcon(
-      PhosphorIconsRegular.database,
-      color: AppColors.orange,
-      size: 18,
-    ), title: Text("Add server", style: AppFonts.subtitle), actions: [
-      Button(
-        variant: ButtonVariant.mainButtonRound,
-        width: 100,
-        text: "Save",
-        icon: PhosphorIcon(PhosphorIconsBold.plusCircle),
-        onPressed: () => _showAddDatabaseDialog(),
-      ),
-      Button(
-        variant: ButtonVariant.secondaryButtonRound,
-        width: 100,
-        text: "Cancel",
-        icon: PhosphorIcon(PhosphorIconsBold.xCircle),
-        onPressed: () => Navigator.of(context).pop(),
-      ),
-    ], content: Column(children: [])));
+    TextEditingController nameController = TextEditingController();
+    TextEditingController hostController = TextEditingController();
+    TextEditingController portController = TextEditingController(text: "1234");
+    showDialog(
+      context: context,
+      builder:
+          (context) => StatefulBuilder(
+            builder:
+                (context, setState) => AlertDialog(
+                  icon: PhosphorIcon(
+                    PhosphorIconsRegular.database,
+                    color: AppColors.green,
+                    size: 36,
+                  ),
+                  title: Text("Add server", style: AppFonts.subtitle),
+                  actionsAlignment: MainAxisAlignment.center,
+                  actions: [
+                    Button(
+                      variant: ButtonVariant.mainButtonRound,
+                      width: 120,
+                      text: "Save",
+                      icon: PhosphorIcon(PhosphorIconsBold.plusCircle),
+                      onPressed: () async {
+                        try {
+                          await ref.read(
+                            addServer(
+                              Server(
+                                name: nameController.text,
+                                host: hostController.text,
+                                port: int.parse(portController.text),
+                                user: "",
+                                password: "",
+                              ),
+                            ).future,
+                          );
+                          ftoast.showToast(
+                            child: Popup(
+                              success: true,
+                              text: "Database added successfully!",
+                            ),
+                          );
+                          Navigator.of(context).pop();
+                        } catch (err) {
+                          ftoast.showToast(
+                            child: Popup(success: false, text: err.toString()),
+                          );
+                        }
+                      },
+                    ),
+                    Button(
+                      variant: ButtonVariant.secondaryButtonRound,
+                      width: 120,
+                      text: "Cancel",
+                      icon: PhosphorIcon(PhosphorIconsBold.xCircle),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                  content: SizedBox(
+                    height: 180,
+                    width: 300,
+                    child: Column(
+                      children: [
+                        CustomTextBox(
+                          controller: nameController,
+                          label: "Name",
+                        ),
+                        const WidgetSpacer(),
+                        CustomTextBox(
+                          controller: hostController,
+                          label: "Host",
+                          font: "Fira Code",
+                        ),
+                        const WidgetSpacer(),
+                        CustomTextBox(
+                          controller: portController,
+                          label: "Port",
+                          keyboardType: TextInputType.number,
+                          font: "FiraCode",
+                          formatters: [
+                            FilteringTextInputFormatter.allow(RegExp(r'[0-9]')),
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+          ),
+    );
   }
 }

@@ -22,7 +22,8 @@ class _YeSQLStudioAppState extends State<YeSQLStudioApp> {
       child: MaterialApp(
         theme: ThemeData(
           fontFamily: 'InterTight',
-          colorScheme: ColorScheme.fromSeed(seedColor: AppColors.green),
+          colorScheme: ColorScheme.fromSeed(seedColor: AppColors.green, brightness: Brightness.light),
+          scaffoldBackgroundColor: AppColors.background,
           useMaterial3: true,
         ),
         title: "YeSQL Studio",
