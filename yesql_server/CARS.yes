@@ -296,13 +296,16 @@ go
 
 
 use_database "students"
-"Parents" >>= select (() -> (name >>= match "Toti")) >>= join ("StudentsParents", ("idParent") -> idParent == Parents.id)) >>= join ("Students", ("name") -> (id == StudentsParents.idStudent && (name >>= match "Hik")))) >>= collect
+"Parents" >>= select (() -> (name >>= match "Toti")) >>= join ("StudentsParents", ("idParent") -> idParent == Parents.id)) >>= join ("Students", ("name") -> (id == StudentsParents.idStudent))) >>= collect
 go
 
 use_database "students"
 "Parents" >>= select (() -> (name >>= match "He Ko Ki Ta Toti La")) >>= join ("StudentsParents", () -> idParent == Parents.id)) >>= join ("Students", ("name") -> (id == StudentsParents.idStudent && (name >>= match "inikawa")))) >>= collect
 go
 
+use_database "students"
+select "Students" >>= join ("Schools", (() -> (id == Students.idSchool && id < 5000 && (name >>= match "hiku")))) >>= join ("StudentsParents", () -> (idStudent == Students.id)) >>= join ("Parents", (() -> id == StudentsParents.idParent)) >>= collect
+go
 
 
 use_database "students"
