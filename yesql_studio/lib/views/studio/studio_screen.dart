@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_code_editor/flutter_code_editor.dart';
 import 'package:flutter_highlight/themes/arduino-light.dart';
@@ -21,9 +18,10 @@ import 'package:yesql_studio/app/yesqlang.dart';
 import 'package:yesql_studio/ui/button.dart';
 import 'package:yesql_studio/views/studio/toolbar.dart';
 
+import '../../data/data.dart';
 import '../../data/server.dart';
 import '../../riverpods/server_provider.dart';
-import '../../ui/spacer.dart';
+import '../../ui/code_pad.dart';
 
 class StudioScreen extends ConsumerStatefulWidget {
   const StudioScreen({super.key});
@@ -33,15 +31,26 @@ class StudioScreen extends ConsumerStatefulWidget {
 }
 
 class _StudioScreenState extends ConsumerState<StudioScreen> {
-  late final CodeController codeController;
-  late final TabbedViewController tabbedViewController;
+  final TabbedViewController tabbedViewController = TabbedViewController([
+    TabData(text: "Tab 1", leading: codeTabIcon, content: codePage()),
+    TabData(text: "Tab 2", leading: dataTabIcon, content: dataPage()),
+  ]);
 
   @override
   void initState() {
     super.initState();
-     codeController = CodeController(
-      language: yesql,
-      text: """
+    windowManager.maximize();
+  }
+
+  static Widget dataPage() {
+    var data = DataInterop.decodeTestRows();
+    List<Signature> header = data.$1;
+    List<List<Data>> rows = data.$2;
+    return DataTableEx(header: header, rows: rows);
+  }
+
+  static Widget codePage() => CodePad(
+    code: """
 [
     delete_database "students"
     create_database "students"
@@ -80,95 +89,7 @@ go
 use_database "screws"
 "Screws" >>= select >>= join ("Manufacturers", ("name") -> id == Screws.manufacturer) >>= reduce (("Manufacturers.name") -> (Screws.price >>= maximum, Screws.id >>= count, Screws.price >>= average)) >>= join ("Client", (("name") -> budget > Screws.price.maximum)) >>= collect
 go
-
-      """,
-    );
-
-    tabbedViewController = TabbedViewController([
-      TabData(text: "Tab 1", leading: codeTabIcon, content: codePage()),
-      TabData(text: "Tab 2", leading: dataTabIcon),
-    ]);
-
-    windowManager.maximize();
-  }
-/*
-  static Widget dataPage() => StatefulBuilder(builder: (context, setState) {
-    return TableView.builder(columnBuilder: TableSpanBuilder(),)
-  });*/
-
-  Widget codePage() => StatefulBuilder(
-    builder: (context, setState) {
-      return Column(
-        children: [
-          Container(
-            decoration: const BoxDecoration(color: AppColors.backgroundPopup),
-            padding: const EdgeInsets.all(8),
-            child: Row(
-              children: [
-                Button(
-                  onPressed: () async {
-                    final selection = codeController.selection.textInside(codeController.text);
-
-                    final codeToRun = selection.trim().isEmpty
-                        ? codeController.text
-                        : selection;
-
-                    final result = await runRustClient(codeToRun);
-
-                    // Add new tab with result
-                    tabbedViewController.addTab(
-                      TabData(
-                        text: "Output",
-                        content: SingleChildScrollView(
-                          padding: const EdgeInsets.all(16),
-                          child: Text(
-                            result,
-                            style: const TextStyle(
-                              fontFamily: 'FiraCode',
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                  variant: ButtonVariant.toolbarButton,
-                  width: 22,
-                  height: 22,
-                  icon: PhosphorIcon(
-                    PhosphorIconsBold.play,
-                    color: AppColors.green,
-                    size: 22,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: CodeTheme(
-              data: CodeThemeData(styles: yesqlCodeTheme),
-              child: SingleChildScrollView(
-                child: CodeField(
-                  controller: codeController,
-                  textStyle: const TextStyle(
-                    fontFamily: "FiraCode",
-                    fontSize: 16,
-                  ),
-                  gutterStyle: GutterStyle(
-                    textStyle: const TextStyle(
-                      fontFamily: "FiraCode",
-                      fontSize: 16,
-                      height: 1.5,
-                    ),
-                  ),
-                  wrap: true,
-                ),
-              ),
-            ),
-          ),
-        ],
-      );
-    },
+""",
   );
 
   static Widget tabIcon(IconData icon) => Padding(
@@ -223,6 +144,7 @@ go
     theme.tabsArea.buttonsAreaPadding = EdgeInsets.zero;
     theme.tabsArea.color = AppColors.darkGreen;
     theme.contentArea.decoration = BoxDecoration(
+      color: Colors.white,
       border: Border(right: BorderSide(width: 10, color: AppColors.darkGreen)),
     );
     return theme;

@@ -8,6 +8,7 @@ class AppColors {
   static const Color green = Color(0xff5ABAA3);
   static const Color greenCode = Color(0xff0d9479);
   static const Color lightGreen = Color(0xff8cc4b5);
+  static const Color superlightGreen = Color(0xffc1d9d0);
   static const Color background = Color(0xfff3f3ec);
   static const Color backgroundPopup = Color(0xffe7e7d8);
   static const Color darkGreen = Color(0xff304842);
