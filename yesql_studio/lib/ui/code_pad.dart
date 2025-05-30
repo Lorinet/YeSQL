@@ -1,31 +1,47 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/src/widgets/framework.dart';
 import 'package:flutter_code_editor/flutter_code_editor.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:yesql_studio/ui/button.dart';
+import 'package:yesql_studio/ui/popup.dart';
 
 import '../app/colors.dart';
 import '../app/data_interop.dart';
 import '../app/yesqlang.dart';
+import '../data/data.dart';
+import '../riverpods/database_query_provider.dart';
 import '../riverpods/server_provider.dart';
 
 class CodePad extends ConsumerStatefulWidget {
   final String code;
-  const CodePad({required this.code});
+  final Function(List<Signature>, List<List<Data>>) dataCallback;
+
+  const CodePad({required this.code, required this.dataCallback});
+
   @override
   ConsumerState<ConsumerStatefulWidget> createState() => CodePadState(code);
-
 }
 
 class CodePadState extends ConsumerState<CodePad> {
   late CodeController codeController;
+  final FToast ftoast = FToast();
   CodePadState(String code) {
     codeController = CodeController(language: yesql, text: code);
   }
+
+  @override
+  void initState() {
+    super.initState();
+    ftoast.init(context);
+    debugPrint("HELLOURR");
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -37,11 +53,21 @@ class CodePadState extends ConsumerState<CodePad> {
             children: [
               Button(
                 onPressed: () async {
-                  String selection = codeController.code.text.substring(codeController.selection.baseOffset, codeController.selection.extentOffset);
+                  try {
+                    ref.read(databaseStateMessage.notifier).setQueryState("");
+                    int a = codeController.selection.baseOffset;
+                    int b = codeController.selection.extentOffset;
+                    String selection = codeController.code.text.substring(
+                        min(a, b),
+                        max(a, b)
+                    );
                     debugPrint(selection);
-                  String Result = await runRustClient(selection);
-                  debugPrint(Result);
-                  debugPrint(DataInterop.decodeRows(DataInterop.decodeData(Result)).toString());
+                    Data result = await ref.read(runQuery(selection).future);
+                    var data = DataInterop.decodeRows(result);
+                    widget.dataCallback(data.$1, data.$2);
+                  } catch (err) {
+                    ref.read(databaseStateMessage.notifier).addQueryState(err.toString());
+                  }
                 },
                 variant: ButtonVariant.toolbarButton,
                 width: 22,
@@ -81,25 +107,5 @@ class CodePadState extends ConsumerState<CodePad> {
     );
   }
 
-  Future<String> runRustClient(String code) async {
-    try {
-      var serv = ref.watch(serverProvider).server;
-      final process = await Process.start('yesql_client', ["${serv!.host}:${serv.port}", "-r"]);
-
-      process.stdin.writeln(code);
-      await process.stdin.close();
-
-      final output = await process.stdout.transform(utf8.decoder).join();
-      final errors = await process.stderr.transform(utf8.decoder).join();
-
-      if (errors.isNotEmpty) {
-        return "Error:\n$errors";
-      }
-
-      return output;
-    } catch (e) {
-      return "Failed to run Rust client:\n$e";
-    }
-  }
 
 }

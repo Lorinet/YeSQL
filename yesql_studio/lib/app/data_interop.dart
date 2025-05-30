@@ -1,6 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/data.dart';
+import '../riverpods/server_provider.dart';
 
 class DataInterop {
   static Data decodeData(String js) {
@@ -10,7 +15,7 @@ class DataInterop {
 
   static (List<Signature>, List<List<Data>>) decodeRows(Data data) {
     if (data.datatype != DataType.list) {
-      throw new Exception(data.data.toString());
+      throw Exception(data.data.toString());
     }
     List<Data> rawRows = data.data as List<Data>;
     List<Signature> header = [];

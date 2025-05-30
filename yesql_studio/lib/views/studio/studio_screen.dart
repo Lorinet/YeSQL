@@ -17,6 +17,7 @@ import 'package:yesql_studio/app/data_interop.dart';
 import 'package:yesql_studio/app/fonts.dart';
 import 'package:yesql_studio/app/router.dart';
 import 'package:yesql_studio/app/yesqlang.dart';
+import 'package:yesql_studio/riverpods/database_query_provider.dart';
 import 'package:yesql_studio/ui/button.dart';
 import 'package:yesql_studio/views/studio/toolbar.dart';
 
@@ -34,25 +35,23 @@ class StudioScreen extends ConsumerStatefulWidget {
 }
 
 class _StudioScreenState extends ConsumerState<StudioScreen> {
-  final TabbedViewController tabbedViewController = TabbedViewController([
-    TabData(text: "Tab 1", leading: codeTabIcon, content: codePage()),
-    TabData(text: "Tab 2", leading: dataTabIcon, content: dataPage()),
-  ]);
+  late TabbedViewController tabbedViewController;
 
   @override
   void initState() {
     super.initState();
     windowManager.maximize();
+    debugPrint("INITSTATE");
+    tabbedViewController = TabbedViewController([
+      TabData(text: "Tab 1", leading: codeTabIcon, content: codePage(), keepAlive: true),
+    ]);
   }
 
-  static Widget dataPage() {
-    var data = DataInterop.decodeTestRows();
-    List<Signature> header = data.$1;
-    List<List<Data>> rows = data.$2;
+  Widget dataPage(List<Signature> header, List<List<Data>> rows) {
     return DataTableEx(header: header, rows: rows);
   }
 
-  static Widget codePage() => CodePad(
+  Widget codePage() => CodePad(
     code: """
 [
     delete_database "students"
@@ -93,6 +92,16 @@ use_database "screws"
 "Screws" >>= select >>= join ("Manufacturers", ("name") -> id == Screws.manufacturer) >>= reduce (("Manufacturers.name") -> (Screws.price >>= maximum, Screws.id >>= count, Screws.price >>= average)) >>= join ("Client", (("name") -> budget > Screws.price.maximum)) >>= collect
 go
 """,
+    dataCallback: (header, rows) {
+      tabbedViewController.addTab(
+        TabData(
+          text: "Query Results",
+          leading: dataTabIcon,
+          content: dataPage(header, rows),
+        ),
+      );
+      tabbedViewController.selectedIndex = tabbedViewController.tabs.length - 1;
+    },
   );
 
   static Widget tabIcon(IconData icon) => Padding(
@@ -159,6 +168,7 @@ go
     if (server.server == null) {
       return Center(child: CircularProgressIndicator());
     }
+    var codeController = CodeController(text: ref.watch(databaseStateMessage), language: yesql, readOnly: true);
     return Scaffold(
       appBar: Toolbar(server: server.server!),
       body: ResizableContainer(
@@ -181,7 +191,7 @@ go
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: [Text("Tables", style: AppFonts.subtitle)],
+                children: [Text("Tables", style: AppFonts.paneTitle)],
               ),
             ),
           ),
@@ -217,7 +227,23 @@ go
                       padding: const EdgeInsets.all(16),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [Text("Tables", style: AppFonts.subtitle)],
+                        children: [
+                          Text("Status", style: AppFonts.paneTitle),
+                          Expanded(child: CodeTheme(
+                          data: CodeThemeData(styles: yesqlCodeTheme),
+                          child: SingleChildScrollView(
+                            child: CodeField(
+                              controller: codeController,
+                              textStyle: const TextStyle(
+                                fontFamily: "FiraCode",
+                                fontSize: 16,
+                              ),
+                              lineNumbers: false,
+                              wrap: true,
+                              background: AppColors.background
+                            ),
+                          ),
+                        ),)],
                       ),
                     ),
                   ),
@@ -229,5 +255,4 @@ go
       ),
     );
   }
-
 }

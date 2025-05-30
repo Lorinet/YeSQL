@@ -30,10 +30,11 @@ class _DataTableExState extends ConsumerState<DataTableEx> {
         field: header[i].name,
         type: switch (header[i].dataType) {
           DataType.integer => TrinaColumnType.number(format: "#"),
-          DataType.float => TrinaColumnType.number(format: "#"),
+          DataType.float => TrinaColumnType.number(format: "#.####"),
           DataType.logical => TrinaColumnType.boolean(),
           DataType.string => TrinaColumnType.text(),
           DataType.dateTime => TrinaColumnType.dateTime(),
+          DataType.none => TrinaColumnType.text(),
           _ => TrinaColumnType.text(),
         },
       ),
@@ -48,6 +49,7 @@ class _DataTableExState extends ConsumerState<DataTableEx> {
               .map(
                 (coli, dat) => MapEntry(
                   header[coli].name,
+
                   TrinaCell(value: rows[rowi][coli].data),
                 ),
               )
@@ -78,7 +80,9 @@ class _DataTableExState extends ConsumerState<DataTableEx> {
             color: AppColors.darkGreen,
           ),
         ),
-        columnSize: TrinaGridColumnSizeConfig(autoSizeMode: TrinaAutoSizeMode.scale)
+        columnSize: TrinaGridColumnSizeConfig(
+          autoSizeMode: TrinaAutoSizeMode.scale,
+        ),
       ),
       columns: columns,
       rows: rows,

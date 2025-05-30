@@ -13,6 +13,7 @@ enum DataType {
   map,
   procedure,
   signature,
+  none,
 }
 
 DataType dataTypeFromString(String key) {
@@ -65,7 +66,10 @@ class Data extends Equatable {
   factory Data.fromJson(Map<String, dynamic> json) {
     String key = json.keys.first;
     DataType datatype = dataTypeFromString(key);
-    Object data = json[key];
+    if(json[key] == null) {
+      datatype = DataType.none;
+    }
+    Object data = json[key] ?? "<none>";
     switch (datatype) {
       case DataType.dateTime:
         data = DateTime.parse(data as String);
