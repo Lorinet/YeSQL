@@ -7,65 +7,76 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/server.dart';
 import '../data/servers.dart';
 
-final serverProvider = StateNotifierProvider<ServerNotifier, ServerState>((ref) {
-  return ServerNotifier();
+final serverProvider = StateNotifierProvider<ActiveServerState, ServerState>((
+  ref,
+) {
+  return ActiveServerState();
 });
+
+final getServers = FutureProvider<List<Server>>((ref) async {
+  SharedPreferences prefs = await SharedPreferences.getInstance();
+  Servers servers = Servers(servers: []);
+  if (!prefs.containsKey("servers")) {
+    await ref.read(setServers(servers.servers).future);
+  } else {
+    servers = Servers.fromJson(jsonDecode(prefs.getString("servers")!));
+  }
+  return servers.servers;
+});
+
+final AutoDisposeFutureProviderFamily<void, List<Server>> setServers =
+    AutoDisposeFutureProvider.family<void, List<Server>>((ref, servers) async {
+      SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        "servers",
+        jsonEncode(Servers(servers: servers).toJson()),
+      );
+      ref.invalidate(getServers);
+    });
+
+final AutoDisposeFutureProviderFamily<void, Server> addServer =
+    AutoDisposeFutureProvider.family<void, Server>((ref, db) async {
+      List<Server> servers = await ref.read(getServers.future);
+      if (servers.where((serv) => serv.name == db.name).firstOrNull != null) {
+        throw Exception("Server ${db.name} already exists!");
+      }
+      servers.add(db);
+      await ref.read(setServers(servers).future);
+    });
+
+final AutoDisposeFutureProviderFamily<void, String> deleteServer =
+    AutoDisposeFutureProvider.family<void, String>((ref, name) async {
+      List<Server> servers = await ref.read(getServers.future);
+      if (servers.where((serv) => serv.name == name).firstOrNull == null) {
+        throw Exception("Server ${name} does not exist!");
+      }
+      servers.removeWhere((serv) => serv.name == name);
+      await ref.read(setServers(servers).future);
+    });
+
+final AutoDisposeFutureProviderFamily<void, String> useServer =
+    AutoDisposeFutureProvider.family<void, String>((ref, name) async {
+      List<Server> servers = await ref.read(getServers.future);
+      Server? db = servers.where((serv) => serv.name == name).firstOrNull;
+      if (db == null) {
+        throw Exception("Server ${name} does not exist!");
+      }
+      ref.read(serverProvider.notifier).useServer(db);
+    });
 
 class ServerState extends Equatable {
   final Server? server;
+
   const ServerState({required this.server});
 
   @override
   List<Object?> get props => [server];
 }
 
-class ServerNotifier extends StateNotifier<ServerState> {
-  ServerNotifier() : super(ServerState(server: null));
+class ActiveServerState extends StateNotifier<ServerState> {
+  ActiveServerState() : super(ServerState(server: null));
 
-  Future<List<Server>> getServers() async {
-    SharedPreferences prefs = await SharedPreferences.getInstance();
-    Servers servers = Servers(servers: []);
-    if (!prefs.containsKey("servers")) {
-      await setServers(servers.servers);
-    } else {
-      servers = Servers.fromJson(jsonDecode(prefs.getString("servers")!));
-    }
-    return servers.servers;
-  }
-
-  Future<void> setServers(List<Server> servers) async {
-    SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      "servers",
-      jsonEncode(Servers(servers: servers).toJson()),
-    );
-  }
-
-  Future<void> addServer(Server db) async {
-    List<Server> servers = await getServers();
-    if (servers.where((serv) => serv.name == db.name).firstOrNull != null) {
-      throw Exception("Server ${db.name} already exists!");
-    }
-    servers.add(db);
-    await setServers(servers);
-  }
-
-  Future<void> deleteServer(String name) async {
-    List<Server> servers = await getServers();
-    if (servers.where((serv) => serv.name == name).firstOrNull == null) {
-      throw Exception("Server ${name} does not exist!");
-    }
-    servers.removeWhere((serv) => serv.name == name);
-    await setServers(servers);
-  }
-
-  Future<void> useServer(String name) async {
-    List<Server> servers = await getServers();
-    Server? db = servers.where((serv) => serv.name == name).firstOrNull;
-    if (db == null) {
-      //throw Exception("Server ${name} does not exist!");
-      db = Server(name: "test", host: "localhost", port: 1234, user: "", password: "");
-    }
-    state = ServerState(server: db);
+  void useServer(Server server) async {
+    state = ServerState(server: server);
   }
 }

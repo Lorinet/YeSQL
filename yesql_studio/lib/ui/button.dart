@@ -11,7 +11,9 @@ enum ButtonVariant {
   secondaryButton(color: AppColors.background, textStyle: TextStyle(
       fontWeight: FontWeight.w500, fontSize: 16, color: AppColors.dark), border: BorderSide(color: Colors.transparent, width: 0), borderRadius: 10),
   secondaryButtonRound(color: AppColors.background, textStyle: TextStyle(
-      fontWeight: FontWeight.w500, fontSize: 16, color:  AppColors.dark), border: BorderSide(color: Colors.transparent, width: 0), borderRadius: 100);
+      fontWeight: FontWeight.w500, fontSize: 16, color:  AppColors.dark), border: BorderSide(color: Colors.transparent, width: 0), borderRadius: 100),
+  toolbarButton(color: AppColors.backgroundPopup, textStyle: TextStyle(
+      fontWeight: FontWeight.normal, fontSize: 16, color: AppColors.black), border: BorderSide(color: Colors.transparent, width: 0), borderRadius: 0);
 
   final Color color;
   final TextStyle textStyle;
@@ -50,11 +52,12 @@ class Button extends StatelessWidget {
           onPressed: onPressed,
           style: ElevatedButton.styleFrom(
             backgroundColor: variant.color,
-
             padding: EdgeInsets.zero,
             elevation: 0,
+            shadowColor: Colors.transparent,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(variant.borderRadius), side: variant.border),
           ),
+
           child: icon == null
               ? (text == null
                   ? Container()
