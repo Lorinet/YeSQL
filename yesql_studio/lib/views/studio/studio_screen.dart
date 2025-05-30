@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_code_editor/flutter_code_editor.dart';
 import 'package:flutter_highlight/themes/arduino-light.dart';
@@ -8,7 +11,6 @@ import 'package:highlight/languages/haskell.dart';
 import 'package:highlight/languages/java.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:tabbed_view/tabbed_view.dart';
-import 'package:two_dimensional_scrollables/two_dimensional_scrollables.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:yesql_studio/app/colors.dart';
 import 'package:yesql_studio/app/data_interop.dart';
@@ -22,6 +24,7 @@ import '../../data/data.dart';
 import '../../data/server.dart';
 import '../../riverpods/server_provider.dart';
 import '../../ui/code_pad.dart';
+import '../../ui/data_table_ex.dart';
 
 class StudioScreen extends ConsumerStatefulWidget {
   const StudioScreen({super.key});
@@ -225,27 +228,6 @@ go
         ],
       ),
     );
-  }
-
-  Future<String> runRustClient(String code) async {
-    try {
-      var serv = ref.watch(serverProvider).server;
-      final process = await Process.start('yesql_client', ["${serv!.host}:${serv.port}", "-r"]);
-
-      process.stdin.writeln(code);
-      await process.stdin.close();
-
-      final output = await process.stdout.transform(utf8.decoder).join();
-      final errors = await process.stderr.transform(utf8.decoder).join();
-
-      if (errors.isNotEmpty) {
-        return "Error:\n$errors";
-      }
-
-      return output;
-    } catch (e) {
-      return "Failed to run Rust client:\n$e";
-    }
   }
 
 }
