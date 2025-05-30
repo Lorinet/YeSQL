@@ -1,20 +1,30 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_code_editor/flutter_code_editor.dart';
+import 'package:flutter_highlight/themes/arduino-light.dart';
+import 'package:flutter_highlight/themes/dracula.dart';
 import 'package:flutter_resizable_container/flutter_resizable_container.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:highlight/languages/haskell.dart';
+import 'package:highlight/languages/java.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:tabbed_view/tabbed_view.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:yesql_studio/app/colors.dart';
 import 'package:yesql_studio/app/data_interop.dart';
 import 'package:yesql_studio/app/fonts.dart';
+import 'package:yesql_studio/app/router.dart';
 import 'package:yesql_studio/app/yesqlang.dart';
-import 'package:yesql_studio/ui/data_table.dart';
-import 'package:yesql_studio/ui/data_table_ex.dart';
+import 'package:yesql_studio/ui/button.dart';
 import 'package:yesql_studio/views/studio/toolbar.dart';
 
 import '../../data/data.dart';
+import '../../data/server.dart';
 import '../../riverpods/server_provider.dart';
 import '../../ui/code_pad.dart';
+import '../../ui/data_table_ex.dart';
 
 class StudioScreen extends ConsumerStatefulWidget {
   const StudioScreen({super.key});
@@ -219,4 +229,5 @@ go
       ),
     );
   }
+
 }
