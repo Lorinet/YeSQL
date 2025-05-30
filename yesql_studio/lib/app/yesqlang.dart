@@ -47,7 +47,7 @@ final yesql = Mode(
 
 var yesqlCodeTheme = {
   'root':
-  TextStyle(backgroundColor: AppColors.background, color: AppColors.code),
+  TextStyle(backgroundColor: Colors.white, color: AppColors.code),
   'keyword': TextStyle(color: AppColors.orange, fontWeight: FontWeight.bold),
   'function': TextStyle(color: AppColors.greenCode, fontWeight: FontWeight.bold),
 

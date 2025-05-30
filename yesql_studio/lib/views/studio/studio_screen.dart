@@ -1,26 +1,20 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_code_editor/flutter_code_editor.dart';
-import 'package:flutter_highlight/themes/arduino-light.dart';
-import 'package:flutter_highlight/themes/dracula.dart';
 import 'package:flutter_resizable_container/flutter_resizable_container.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:highlight/languages/haskell.dart';
-import 'package:highlight/languages/java.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:tabbed_view/tabbed_view.dart';
-import 'package:two_dimensional_scrollables/two_dimensional_scrollables.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:yesql_studio/app/colors.dart';
 import 'package:yesql_studio/app/data_interop.dart';
 import 'package:yesql_studio/app/fonts.dart';
-import 'package:yesql_studio/app/router.dart';
 import 'package:yesql_studio/app/yesqlang.dart';
-import 'package:yesql_studio/ui/button.dart';
+import 'package:yesql_studio/ui/data_table.dart';
+import 'package:yesql_studio/ui/data_table_ex.dart';
 import 'package:yesql_studio/views/studio/toolbar.dart';
 
-import '../../data/server.dart';
+import '../../data/data.dart';
 import '../../riverpods/server_provider.dart';
-import '../../ui/spacer.dart';
+import '../../ui/code_pad.dart';
 
 class StudioScreen extends ConsumerStatefulWidget {
   const StudioScreen({super.key});
@@ -32,7 +26,7 @@ class StudioScreen extends ConsumerStatefulWidget {
 class _StudioScreenState extends ConsumerState<StudioScreen> {
   final TabbedViewController tabbedViewController = TabbedViewController([
     TabData(text: "Tab 1", leading: codeTabIcon, content: codePage()),
-    TabData(text: "Tab 2", leading: dataTabIcon),
+    TabData(text: "Tab 2", leading: dataTabIcon, content: dataPage()),
   ]);
 
   @override
@@ -40,16 +34,16 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
     super.initState();
     windowManager.maximize();
   }
-/*
-  static Widget dataPage() => StatefulBuilder(builder: (context, setState) {
-    return TableView.builder(columnBuilder: TableSpanBuilder(),)
-  });*/
 
-  static Widget codePage() => StatefulBuilder(
-    builder: (context, setState) {
-      CodeController codeController = CodeController(
-        language: yesql,
-        text: """
+  static Widget dataPage() {
+    var data = DataInterop.decodeTestRows();
+    List<Signature> header = data.$1;
+    List<List<Data>> rows = data.$2;
+    return DataTableEx(header: header, rows: rows);
+  }
+
+  static Widget codePage() => CodePad(
+    code: """
 [
     delete_database "students"
     create_database "students"
@@ -88,59 +82,7 @@ go
 use_database "screws"
 "Screws" >>= select >>= join ("Manufacturers", ("name") -> id == Screws.manufacturer) >>= reduce (("Manufacturers.name") -> (Screws.price >>= maximum, Screws.id >>= count, Screws.price >>= average)) >>= join ("Client", (("name") -> budget > Screws.price.maximum)) >>= collect
 go
-
-      """,
-      );
-      return Column(
-        children: [
-          Container(
-            decoration: const BoxDecoration(color: AppColors.backgroundPopup),
-            padding: const EdgeInsets.all(8),
-            child: Row(
-              children: [
-                Button(
-                  onPressed: () {
-                    /*String selection = codeController.code.text.substring(codeController.selection.baseOffset, codeController.selection.extentOffset);
-                    debugPrint(selection);*/
-                    debugPrint(DataInterop.decodeTestRows().toString());
-                  },
-                  variant: ButtonVariant.toolbarButton,
-                  width: 22,
-                  height: 22,
-                  icon: PhosphorIcon(
-                    PhosphorIconsBold.play,
-                    color: AppColors.green,
-                    size: 22,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: CodeTheme(
-              data: CodeThemeData(styles: yesqlCodeTheme),
-              child: SingleChildScrollView(
-                child: CodeField(
-                  controller: codeController,
-                  textStyle: const TextStyle(
-                    fontFamily: "FiraCode",
-                    fontSize: 16,
-                  ),
-                  lineNumberStyle: GutterStyle(
-                    textStyle: const TextStyle(
-                      fontFamily: "FiraCode",
-                      fontSize: 16,
-                      height: 1.5,
-                    ),
-                  ),
-                  wrap: true,
-                ),
-              ),
-            ),
-          ),
-        ],
-      );
-    },
+""",
   );
 
   static Widget tabIcon(IconData icon) => Padding(
@@ -195,6 +137,7 @@ go
     theme.tabsArea.buttonsAreaPadding = EdgeInsets.zero;
     theme.tabsArea.color = AppColors.darkGreen;
     theme.contentArea.decoration = BoxDecoration(
+      color: Colors.white,
       border: Border(right: BorderSide(width: 10, color: AppColors.darkGreen)),
     );
     return theme;

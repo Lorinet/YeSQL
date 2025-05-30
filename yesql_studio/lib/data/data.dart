@@ -15,6 +15,46 @@ enum DataType {
   signature,
 }
 
+DataType dataTypeFromString(String key) {
+  switch (key[0]) {
+    case "\u0001":
+      return DataType.string;
+    case "\u0002":
+      return DataType.integer;
+    case "\u0003":
+      return DataType.float;
+    case "\u0004":
+      return DataType.logical;
+    case "\u0005":
+      return DataType.dateTime;
+    case "\u0006":
+      return DataType.signature;
+    case "\u0007":
+      return DataType.list;
+    case "\u0008":
+      return DataType.map;
+    case "\u0009":
+      return DataType.procedure;
+    default:
+      throw new Exception("Invalid data type: $key");
+  }
+}
+
+class Signature extends Equatable {
+  final String name;
+  final DataType dataType;
+  final Object? defaultValue;
+
+  const Signature({
+    required this.name,
+    required this.dataType,
+    required this.defaultValue,
+  });
+
+  @override
+  List<Object> get props => [name, dataType];
+}
+
 @JsonSerializable()
 class Data extends Equatable {
   final DataType datatype;
@@ -23,45 +63,34 @@ class Data extends Equatable {
   Data({required this.datatype, required this.data});
 
   factory Data.fromJson(Map<String, dynamic> json) {
-    DataType? datatype;
-    var key = json.keys.first;
+    String key = json.keys.first;
+    DataType datatype = dataTypeFromString(key);
     Object data = json[key];
-    switch (key[0]) {
-      case "\u0001":
-        datatype = DataType.string;
-        break;
-      case "\u0002":
-        datatype = DataType.integer;
-        break;
-      case "\u0003":
-        datatype = DataType.float;
-        break;
-      case "\u0004":
-        datatype = DataType.logical;
-        break;
-      case "\u0005":
-        datatype = DataType.dateTime;
+    switch (datatype) {
+      case DataType.dateTime:
         data = DateTime.parse(data as String);
         break;
-      case "\u0006":
-        datatype = DataType.signature;
+      case DataType.signature:
+        Map<String, dynamic> sigObj = data as Map<String, dynamic>;
+        Map<String, dynamic> sigDataObj = sigObj["data"];
+        String sigTypeKey = sigDataObj.keys.first;
+        data = Signature(
+          name: sigObj["name"],
+          dataType: dataTypeFromString(sigTypeKey),
+          defaultValue: sigDataObj.values.first,
+        );
         break;
-      case "\u0007":
-        datatype = DataType.list;
+      case DataType.list:
         List<Data> list = [];
         for (Map<String, dynamic> sub in data as List<dynamic>) {
-          list.add(Data.fromJson(sub as Map<String, dynamic>));
+          list.add(Data.fromJson(sub));
         }
         data = list;
         break;
-      case "\u0008":
-        datatype = DataType.map;
-        break;
-      case "\u0009":
-        datatype = DataType.procedure;
+      default:
         break;
     }
-    return Data(datatype: datatype!, data: data);
+    return Data(datatype: datatype, data: data);
   }
 
   Map<String, dynamic> toJson() => _$DataToJson(this);
