@@ -33,27 +33,37 @@ fn main() -> anyhow::Result<()> {
         println!("Type go to send query, exit to quit!");
     }
 
-    let suggestion_file = Path::new("suggestions/suggestions.ycs");
-    let mut file = File::open(suggestion_file)?;
-    let helper_file = Path::new("suggestions/tables.ycs");
-    let mut h_file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(helper_file)?;
-    let current_folder = env::current_dir()?;
-    let mut history = History::new(None);
-    let root_suggestions = TokenSuggestions::from_file(&current_folder, suggestion_file)?;
-    let mut console = Console::new();
+    let mut suggestion_file = Path::new("suggestions/suggestions.ycs");
+    let mut file = None;
+    let mut helper_file = Path::new("suggestions/tables.ycs");
+    let mut h_file = None;
+    let mut current_folder = env::current_dir()?;
+    let mut history = None;
+    let mut root_suggestions =None;
+    let mut console = None;
+    if fancy_output {
+        suggestion_file = Path::new("suggestions/suggestions.ycs");
+        file =Some(File::open(suggestion_file)?);
+         helper_file = Path::new("suggestions/tables.ycs");
+          h_file = Some( OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(helper_file)?);
+         current_folder = env::current_dir()?;
+          history = Some(History::new(None));
+         root_suggestions =Some(TokenSuggestions::from_file(&current_folder, suggestion_file)?);
+          console = Some(Console::new());
+    }
 
     loop {
         let mut query = String::from("[\n");
         loop {
             if fancy_output {
-                console.prompt(format!("{}> ", ip).as_str());
+                console.as_mut().unwrap().prompt(format!("{}> ", ip).as_str());
                 io::stdout().flush()?;
             }
             let input = if fancy_output {
-                console.command_line(root_suggestions.clone(), &mut history)
+                console.as_mut().unwrap().command_line(root_suggestions.clone().unwrap(), history.as_mut().unwrap())
             } else {
                 interop_console::read_line()
             };
@@ -123,7 +133,7 @@ fn main() -> anyhow::Result<()> {
                         if let Some(name) = db.as_string() {
                             //println!("{}", name);
                             //fs::write(suggestion_file, name+"\n")?;
-                            writeln!(h_file, "{}", name)?;
+                            writeln!(h_file.as_ref().unwrap(), "{}", name)?;
                         }
                     }
                 }
@@ -152,7 +162,7 @@ fn main() -> anyhow::Result<()> {
                         if let Some(name) = db.as_string() {
                             //println!("{}", name);
                             //fs::write(suggestion_file, name+"\n")?;
-                            writeln!(h_file, "{}", name)?;
+                            writeln!(h_file.as_ref().unwrap(), "{}", name)?;
                         }
                     }
                 }
