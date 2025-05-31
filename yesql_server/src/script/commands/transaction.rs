@@ -30,7 +30,7 @@ pub fn read_transaction(
         )));
         Ok(Data::Integer(Some(0)))
     } else {
-        Err(anyhow!("read: no active database"))
+        Err(anyhow!("read_transaction: no active database"))
     }
 }
 

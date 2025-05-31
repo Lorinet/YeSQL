@@ -9,10 +9,10 @@ final yesql = Mode(
   aliases: ["yesql"],
   keywords: {
     "keyword": "if but otherwise while let break go",
-    "datatype": "yes no integer string list map float datetime logical",
+    "datatype": "yes no integer string list map float datetime logical none",
     "function":
         "create_database use_database delete_database create_table delete_table get_databases get_tables dump insert select filter reduce sort join left_join message write_transaction read_transaction commit collect random random_name",
-    "modifier": "key autoincrement default reference maximum minimum ascending descending sum average count",
+    "modifier": "key autoincrement default reference maximum minimum ascending descending sum average count yank",
   },
   illegal: "</",
   contains: [

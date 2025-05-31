@@ -1,15 +1,15 @@
 use crate::engine::data::{Data, Opaque, Row};
 use crate::engine::database::Database;
 use crate::engine::query;
-use crate::engine::query::{data_index::DataIndex};
+use crate::engine::query::data_index::DataIndex;
+use crate::engine::query::pipeline::QueryPipeline;
+use crate::engine::query::reduction_builder::ReductionBuilder;
+use crate::engine::query::sort_builder::SortBuilder;
 use crate::engine::transaction::Transaction;
 use crate::script::executor::ProgramContext;
 use anyhow::anyhow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
-use crate::engine::query::pipeline::QueryPipeline;
-use crate::engine::query::reduction_builder::ReductionBuilder;
-use crate::engine::query::sort_builder::SortBuilder;
 
 impl Database {
     pub fn get_all(&mut self, tx: &Transaction, table: &str) -> anyhow::Result<Vec<Row>> {
@@ -69,8 +69,13 @@ impl Database {
             for (column_index, col) in table.columns.iter().enumerate() {
                 let name = col.signature.name.clone();
                 let name = table.name.clone() + "." + &name;
+                let table_name_start = if table.index_to.is_some() {
+                    "index_"
+                } else {
+                    "table_"
+                };
                 if !indexes_trees.contains_key(&name) {
-                    let tree_name = (String::from("table_") + &table.name);
+                    let tree_name = table_name_start.to_string() + &table.name;
                     let tree = tx
                         .get_tree(tree_name.as_bytes())?
                         .ok_or(anyhow!("Table primary key tree not found"))?;
@@ -105,7 +110,7 @@ impl Database {
         let joinage = QueryPipeline::new_join(left, right, left_inclusive, right_inclusive)?;
         Ok(joinage)
     }
-    
+
     pub fn create_reduce(
         &mut self,
         next: QueryPipeline,
@@ -139,11 +144,14 @@ impl Database {
         table: &str,
         filter: Option<Data>,
     ) -> anyhow::Result<QueryPipeline> {
-        let table = self
+        let mut table = self
             .tables
             .iter()
             .find(|t| t.name == table)
             .ok_or(anyhow!("Table {} not found", table))?;
+        if let Some(orig) = table.index_to.clone() {
+            table = self.get_table(orig.as_str())?;
+        }
         let mut indexes_trees = self
             .get_columns_indexes(&tx, &table)?
             .into_iter()
@@ -187,12 +195,23 @@ impl Database {
             context,
             table,
             &trees_column_indices,
-            Some(String::from("id")),
+            table.primary_key.clone().map(|id| {
+                table
+                    .columns
+                    .iter()
+                    .find(|c| c.id == id)
+                    .unwrap()
+                    .signature
+                    .name
+                    .clone()
+            }),
         );
         println!("FILTER: {:#?}", filter);
         let pipeline = match filter {
             Some(Data::Procedure(Some(filter))) => idiot.assemble_pipeline(*filter)?,
-            Some(Data::List(Some(proj))) => idiot.projection(proj.iter().map(|data| data.as_string()).collect())?,
+            Some(Data::List(Some(proj))) => {
+                idiot.projection(proj.iter().map(|data| data.as_string()).collect())?
+            }
             Some(Data::String(Some(proj))) => idiot.projection(Some(vec![proj.clone()]))?,
             None => idiot.projection(None)?,
             _ => {

@@ -16,6 +16,7 @@ pub struct SelectBuilder<'a> {
     trees_column_indices: &'a BTreeMap<String, (String, usize)>,
     primary_key: Option<String>,
     table: &'a Table,
+    signature: Vec<Variable>,
     context: Arc<Mutex<ProgramContext>>,
 }
 
@@ -26,11 +27,16 @@ impl<'a> SelectBuilder<'a> {
         trees_column_indices: &'a BTreeMap<String, (String, usize)>,
         primary_key: Option<String>,
     ) -> Self {
+        let mut signature = table.columns.clone().into_iter().map(|col| col.signature).collect::<Vec<_>>();
+        for sig in signature.iter_mut() {
+            sig.name = table.name.clone() + "." + &sig.name;
+        }
         Self {
             trees_column_indices,
             primary_key,
             table,
             context,
+            signature
         }
     }
 
@@ -284,18 +290,17 @@ impl<'a> SelectBuilder<'a> {
     fn tree_to_pipeline(
         &self,
         tree: &ConditionTree,
-        stage: Option<QueryPipeline>,
     ) -> anyhow::Result<QueryPipeline> {
         match tree {
             ConditionTree::And(a, b) => {
-                let mut stage_1 = self.tree_to_pipeline(a.as_ref(), None)?;
-                let stage_2 = self.tree_to_pipeline(b.as_ref(), None)?;
+                let mut stage_1 = self.tree_to_pipeline(a.as_ref())?;
+                let stage_2 = self.tree_to_pipeline(b.as_ref())?;
                 stage_1.chain(stage_2);
                 Ok(stage_1)
             }
             other => {
                 let mut filters = self.extract_filters(other)?;
-                let mut stage = stage.unwrap_or(QueryPipeline::new_filter(vec![], None, None)?);
+                let mut stage = QueryPipeline::new_filter(vec![], self.signature.clone(), None)?;
                 if let QueryStage::Filter { alternatives, .. } = &mut stage.stage {
                     alternatives.append(&mut filters);
                 } else {
@@ -309,7 +314,7 @@ impl<'a> SelectBuilder<'a> {
     pub fn assemble_pipeline(&self, query: Procedure) -> anyhow::Result<QueryPipeline> {
         if let Procedure::Code { signature, term } = query {
             let tree = self.transmogrify(&term)?.rejumble()?;
-            let mut pipeline = self.tree_to_pipeline(&tree, None)?;
+            let mut pipeline = self.tree_to_pipeline(&tree)?;
             if signature.len() > 0 {
                 let mut select = Vec::new();
                 for sig in signature {
@@ -317,11 +322,7 @@ impl<'a> SelectBuilder<'a> {
                 }
                 pipeline.active_fields = Some(select);
             }
-            let mut signature = self.table.columns.clone().into_iter().map(|col| col.signature).collect::<Vec<_>>();
-            for sig in signature.iter_mut() {
-                sig.name = self.table.name.clone() + "." + &sig.name;
-            }
-            pipeline.signature = Some(signature);
+            
             Ok(pipeline)
         } else {
             Err(anyhow!("Invalid query type"))
@@ -382,7 +383,7 @@ impl<'a> SelectBuilder<'a> {
                 .map(|x| x.unwrap())
                 .collect::<Vec<_>>()
         });
-        let pipeline = QueryPipeline::new_filter(vec![filter], Some(signature), active_fields)?;
+        let pipeline = QueryPipeline::new_filter(vec![filter], signature, active_fields)?;
         Ok(pipeline)
     }
 }
