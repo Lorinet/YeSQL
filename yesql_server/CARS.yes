@@ -311,3 +311,11 @@ go
 use_database "students"
 select ("Schools", ("id", "name") -> name == "Loku") >>= collect
 go
+
+use_database "students"
+"Students" >>= select (() -> idSchool > 80000)) >>= left_join ("Schools", () -> (id == Students.idSchool && (id >< (81000, 81010))))) >>= collect
+
+use_database "students"
+"Students" >>= select (() -> idSchool > 80000)) >>= join ("Schools", ("name") -> (id == Students.idSchool && (id >< (81000, 82000))))) >>= reduce (("Schools.id", "Schools.name") -> (Students.id >>= count)) >>= sort (() -> (Students.id.count >>= ascending, Schools.name >>= descending)) >>= collect
+
+(select "ScrewsTest3" >>= collect) /!\ (create_table ("ScrewsTest3", (integer id >>= autoincrement >>= key, string name >>= default "hello")) >>> write_transaction >>> insert ("ScrewsTest3", ("name": "hi")) >>> commit >>> select "ScrewsTest3" >>= collect)

@@ -201,3 +201,7 @@ pub fn random_name(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow
     }
     Ok(Data::String(Some(s)))
 }
+
+pub fn none(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    Ok(Data::Integer(None))
+}

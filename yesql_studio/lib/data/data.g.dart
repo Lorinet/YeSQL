@@ -26,4 +26,5 @@ const _$DataTypeEnumMap = {
   DataType.map: 'map',
   DataType.procedure: 'procedure',
   DataType.signature: 'signature',
+  DataType.none: 'none',
 };

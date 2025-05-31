@@ -30,6 +30,7 @@ pub fn insert(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Res
     }
 }
 
+
 fn typecheck_row(
     signature: &[Variable],
     row: Data,

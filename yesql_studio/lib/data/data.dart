@@ -1,6 +1,8 @@
 import 'package:equatable/equatable.dart';
 import 'package:json_annotation/json_annotation.dart';
 
+import 'attributes.dart';
+
 part 'data.g.dart';
 
 enum DataType {
@@ -45,11 +47,13 @@ class Signature extends Equatable {
   final String name;
   final DataType dataType;
   final Object? defaultValue;
+  final Attributes attributes;
 
   const Signature({
     required this.name,
     required this.dataType,
     required this.defaultValue,
+    required this.attributes,
   });
 
   @override
@@ -77,11 +81,14 @@ class Data extends Equatable {
       case DataType.signature:
         Map<String, dynamic> sigObj = data as Map<String, dynamic>;
         Map<String, dynamic> sigDataObj = sigObj["data"];
+        Map<String, dynamic> sigAttrObj = sigObj["attributes"];
+        Attributes attribs = Attributes.fromJson(sigAttrObj);
         String sigTypeKey = sigDataObj.keys.first;
         data = Signature(
           name: sigObj["name"],
           dataType: dataTypeFromString(sigTypeKey),
           defaultValue: sigDataObj.values.first,
+          attributes: attribs,
         );
         break;
       case DataType.list:

@@ -24,4 +24,5 @@ class AppColors {
   static const Color redCode = Color(0xffad1825);
   static const Color magenta = Color(0xff793083);
   static const Color blue = Color(0xff316393);
+  static const Color lightBlue = Color(0xff4988c9);
 }

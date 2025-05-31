@@ -49,11 +49,11 @@ pub struct QueryPipeline {
 impl QueryPipeline {
     pub fn new_filter(
         alternatives: Vec<Filter>,
-        signature: Option<Vec<Variable>>,
+        signature: Vec<Variable>,
         active_fields: Option<Vec<usize>>,
     ) -> anyhow::Result<Self> {
         Ok(QueryPipeline {
-            signature,
+            signature: Some(signature),
             active_fields,
             stage: QueryStage::Filter {
                 alternatives,

@@ -13,7 +13,13 @@ enum ButtonVariant {
   secondaryButtonRound(color: AppColors.background, textStyle: TextStyle(
       fontWeight: FontWeight.w500, fontSize: 16, color:  AppColors.dark), border: BorderSide(color: Colors.transparent, width: 0), borderRadius: 100),
   toolbarButton(color: AppColors.backgroundPopup, textStyle: TextStyle(
-      fontWeight: FontWeight.normal, fontSize: 16, color: AppColors.black), border: BorderSide(color: Colors.transparent, width: 0), borderRadius: 0);
+      fontWeight: FontWeight.normal, fontSize: 16, color: AppColors.black), border: BorderSide(color: Colors.transparent, width: 0), borderRadius: 6),
+  mainToolbarButton(color: AppColors.greenCode, textStyle: TextStyle(
+      fontWeight: FontWeight.normal, fontSize: 16, color: AppColors.black), border: BorderSide(color: Colors.transparent, width: 0), borderRadius: 14),
+  mainToolbarBlueButton(color: AppColors.lightBlue, textStyle: TextStyle(
+      fontWeight: FontWeight.normal, fontSize: 16, color: AppColors.black), border: BorderSide(color: Colors.transparent, width: 0), borderRadius: 14),
+  mainToolbarOrangeButton(color: AppColors.orange, textStyle: TextStyle(
+      fontWeight: FontWeight.normal, fontSize: 16, color: AppColors.black), border: BorderSide(color: Colors.transparent, width: 0), borderRadius: 14);
 
   final Color color;
   final TextStyle textStyle;

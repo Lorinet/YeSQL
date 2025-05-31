@@ -15,9 +15,17 @@ class QueryStateNotifier extends StateNotifier<String> {
   void addQueryState(String message) => state += "\n$message";
 }
 
+class SelectedDatabaseNotifier extends StateNotifier<String?> {
+  SelectedDatabaseNotifier() : super(null);
+
+  void setSelectedDatabase(String? db) => state = db;
+}
+
 final databaseStateMessage = StateNotifierProvider<QueryStateNotifier, String>(
   (ref) => QueryStateNotifier(),
 );
+
+final selectedDatabase = StateNotifierProvider<SelectedDatabaseNotifier, String?>((ref) => SelectedDatabaseNotifier());
 
 final runQuery = AutoDisposeFutureProvider.family<Data, String>((
   ref,
@@ -50,4 +58,40 @@ final runQuery = AutoDisposeFutureProvider.family<Data, String>((
     ref.read(databaseStateMessage.notifier).addQueryState(err.toString());
     rethrow;
   }
+});
+
+final getDatabases = FutureProvider<List<String>>((ref) async {
+  Data rawData = await ref.read(runQuery("get_databases").future);
+  if (rawData.datatype != DataType.list) {
+    throw Exception("Could not query databases: ${rawData.toString()}");
+  }
+  List<Data> list = rawData.data as List<Data>;
+  List<String> result = [];
+  for (Data rawDatabase in list) {
+    if(rawDatabase.datatype != DataType.string) {
+      throw Exception("Invalid database name: ${rawDatabase.toString()}");
+    }
+    result.add(rawDatabase.data as String);
+  }
+  return result;
+});
+
+final getTables = FutureProvider<List<String>>((ref) async {
+  String? database = ref.watch(selectedDatabase);
+  if(database == null) {
+    return [];
+  }
+  Data rawData = await ref.read(runQuery("use_database \"$database\" >>> get_tables").future);
+  if (rawData.datatype != DataType.list) {
+    throw Exception("Could not query tables: ${rawData.toString()}");
+  }
+  List<Data> list = rawData.data as List<Data>;
+  List<String> result = [];
+  for (Data rawTable in list) {
+    if(rawTable.datatype != DataType.string) {
+      throw Exception("Invalid table name: ${rawTable.toString()}");
+    }
+    result.add(rawTable.data as String);
+  }
+  return result;
 });
