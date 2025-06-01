@@ -19,3 +19,4 @@ serde_cbor = { path = "../serde_cbor" }
 local-ip-address = "0.5"
 rand = "0.9.1"
 send_wrapper = "0.6.0"
+rayon = "1.10.0"

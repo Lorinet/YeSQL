@@ -9,6 +9,7 @@ use crate::engine::table::Column;
 use anyhow::anyhow;
 use canopydb::Tree;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use rayon::prelude::ParallelSliceMut;
 
 #[derive(Clone, Debug)]
 pub enum QueryStage {
@@ -328,7 +329,7 @@ impl QueryPipeline {
                         rows.push(row);
                     }
                     let sort_fields = sort_fields.clone();
-                    rows.sort_by(move |a, b| {
+                    rows.par_sort_unstable_by(move |a, b| {
                         for (field_index, direction) in sort_fields.iter() {
                             let a = &a[*field_index];
                             let b = &b[*field_index];
@@ -336,7 +337,6 @@ impl QueryPipeline {
                                 true => (*a).cmp(b),
                                 false => (*b).cmp(a),
                             };
-                            println!("{:?} {:?} {:?}", a, ord, b);
                             if !ord.is_eq() {
                                 return ord;
                             }
