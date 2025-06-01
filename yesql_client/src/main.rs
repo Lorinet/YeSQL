@@ -64,7 +64,6 @@ fn main() -> anyhow::Result<()> {
             query_bytes.push(b'\0');
             stream.write_all(&query_bytes)?;
             stream.flush()?;
-            eprintln!("Wrote query");
             let mut length_buf = [0; 8];
             stream.read_exact(&mut length_buf)?;
             let length = u64::from_be_bytes(length_buf);
