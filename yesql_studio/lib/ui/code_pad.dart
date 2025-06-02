@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/src/widgets/framework.dart';
 import 'package:flutter_code_editor/flutter_code_editor.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluttertoast/fluttertoast.dart';
@@ -17,32 +16,53 @@ import '../app/data_interop.dart';
 import '../app/yesqlang.dart';
 import '../data/data.dart';
 import '../riverpods/database_query_provider.dart';
-import '../riverpods/server_provider.dart';
 
 class CodePad extends ConsumerStatefulWidget {
   final String code;
   final Function(List<Signature>, List<List<Data>>) dataCallback;
+  final String? filePath;
 
-  const CodePad({required this.code, required this.dataCallback});
+  const CodePad({
+    super.key,
+    required this.code,
+    required this.dataCallback,
+    this.filePath,
+  });
 
   @override
-  ConsumerState<ConsumerStatefulWidget> createState() => CodePadState(code);
+  ConsumerState<ConsumerStatefulWidget> createState() => CodePadState();
 }
 
 class CodePadState extends ConsumerState<CodePad> {
   late CodeController codeController;
   final FToast ftoast = FToast();
+  String? _currentFilePath; // holds the file path
 
-  CodePadState(String code) {
-    codeController = CodeController(language: yesql, text: code);
-  }
 
   @override
   void initState() {
     super.initState();
     ftoast.init(context);
-    debugPrint("HELLOURR");
+    debugPrint("CodePad INITSTATE");
+
+    // initialize controller with widget.code and store the filePath
+    codeController = CodeController(language: yesql, text: widget.code);
+    _currentFilePath = widget.filePath;
   }
+
+  @override
+  void didUpdateWidget(covariant CodePad oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // update controller text if the initial code changes
+    if (oldWidget.code != widget.code) {
+      codeController.text = widget.code;
+    }
+    // update file path if it changes
+    if (oldWidget.filePath != widget.filePath) {
+      _currentFilePath = widget.filePath;
+    }
+  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -90,16 +110,46 @@ class CodePadState extends ConsumerState<CodePad> {
               ),
               const WidgetSpacer(width: 6),
               Button(
-                onPressed: () async {},
-                variant: ButtonVariant.toolbarButton,
-                height: 32,
-                width: 80,
-                icon: PhosphorIcon(
-                  PhosphorIconsBold.floppyDisk,
-                  color: AppColors.blue,
-                  size: 22,
-                ),
-                text: "Save"
+                  onPressed: () async {
+                    // --- Implement Save Logic Here ---
+                    if (_currentFilePath == null || _currentFilePath!.isEmpty) {
+                      ftoast.showToast(
+                        child: Popup(
+                          success: false,
+                          text: "Cannot save: This tab is not associated with a file.",
+                        ),
+                      );
+                      return;
+                    }
+
+                    try {
+                      final File file = File(_currentFilePath!);
+                      await file.writeAsString(codeController.text);
+                      ftoast.showToast(
+                        child: Popup(
+                          success: true,
+                          text: "File saved successfully!",
+                        ),
+                      );
+                    } catch (e) {
+                      ftoast.showToast(
+                        child: Popup(
+                          success: false,
+                          text: "Failed to save file: $e",
+                        ),
+                      );
+                    }
+                    // --- End Save Logic ---
+                  },
+                  variant: ButtonVariant.toolbarButton,
+                  height: 32,
+                  width: 80,
+                  icon: PhosphorIcon(
+                    PhosphorIconsBold.floppyDisk,
+                    color: AppColors.blue,
+                    size: 22,
+                  ),
+                  text: "Save"
               ),
             ],
           ),
