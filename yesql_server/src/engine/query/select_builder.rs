@@ -1,5 +1,5 @@
 use crate::engine::data::{Attributes, Data, Procedure, Variable};
-use crate::engine::query::{Filter};
+use crate::engine::query::{Selection};
 use crate::engine::table::Table;
 use crate::script::dismangler::{unbracket_term, Operator, Term};
 use crate::script::executor::{ProgramContext, ProgramType};
@@ -257,7 +257,7 @@ impl<'a> SelectBuilder<'a> {
         })
     }
 
-    fn extract_filters(&self, tree: &ConditionTree) -> anyhow::Result<Vec<Filter>> {
+    fn extract_filters(&self, tree: &ConditionTree) -> anyhow::Result<Vec<Selection>> {
         match tree {
             ConditionTree::Or(a, b) => {
                 let a_filters = self.extract_filters(a)?;
@@ -274,7 +274,7 @@ impl<'a> SelectBuilder<'a> {
                     key_name,
                     self.trees_column_indices
                 ))?;
-                Ok(vec![Filter {
+                Ok(vec![Selection {
                     filter_uid: 0,
                     table_name: self.table.name.clone(),
                     index_column_name: tree.clone(),
@@ -300,8 +300,8 @@ impl<'a> SelectBuilder<'a> {
             }
             other => {
                 let mut filters = self.extract_filters(other)?;
-                let mut stage = QueryPipeline::new_filter(vec![], self.signature.clone(), None)?;
-                if let QueryStage::Filter { alternatives, .. } = &mut stage.stage {
+                let mut stage = QueryPipeline::new_select(vec![], self.signature.clone(), None)?;
+                if let QueryStage::Select { alternatives, .. } = &mut stage.stage {
                     alternatives.append(&mut filters);
                 } else {
                     panic!("Invalid stage");
@@ -352,7 +352,7 @@ impl<'a> SelectBuilder<'a> {
                 0,
             )
         };
-        let filter = Filter {
+        let filter = Selection {
             filter_uid: 0,
             table_name: self.table.name.clone(),
             index_column_name,
@@ -383,7 +383,7 @@ impl<'a> SelectBuilder<'a> {
                 .map(|x| x.unwrap())
                 .collect::<Vec<_>>()
         });
-        let pipeline = QueryPipeline::new_filter(vec![filter], signature, active_fields)?;
+        let pipeline = QueryPipeline::new_select(vec![filter], signature, active_fields)?;
         Ok(pipeline)
     }
 }

@@ -323,3 +323,8 @@ use_database "students"
 use_database "students"
 select ("Students", ("id", "name")) >>= join ("Schools", (("name") -> (id == Students.idSchool))) >>= join ("StudentsParents", ("idParent") -> (idStudent == Students.id)) >>= join ("Parents", ("name" -> id == StudentsParents.idParent)) >>= sort (() -> (Parents.id >>= descending)) >>= collect
 go
+
+
+"Students" >>= select (() -> idSchool > 80000)) >>= join ("Schools", ("name") -> (id == Students.idSchool && (id >< (81000, 82000))))) >>= reduce (("Schools.id", "Schools.name") -> (Students.id >>= count)) >>= sort (() -> (Students.id.count >>= ascending, Schools.name >>= descending)) >>= filter (() -> (Students.id.count >< (2, 4))) >>= collect
+
+"Students" >>= select (() -> idSchool > 80000)) >>= join ("Schools", ("name") -> (id == Students.idSchool && (id >< (81000, 82000))))) >>= reduce (("Schools.id", "Schools.name") -> (Students.id >>= count)) >>= sort (() -> (Students.id.count >>= ascending, Schools.name >>= descending)) >>= filter (("Students.id.count") -> (Students.id.count >< (2, 4))) >>= collect

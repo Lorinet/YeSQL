@@ -5,7 +5,7 @@ use canopydb::{Bytes, Error, Tree};
 use crate::engine::data::{Data, Row};
 use crate::engine::query::data_index::DataIndex;
 use crate::engine::query::error::QueryError;
-use crate::engine::query::filter::{Filter, QueryCondition};
+use crate::engine::query::filter::{Selection, QueryCondition};
 use crate::engine::query::reduction::ReductionOperator;
 
 #[derive(Clone, Debug)]
@@ -78,7 +78,7 @@ pub struct FilterState<'a> {
 impl<'a> FilterState<'a> {
     pub fn create_state(
         index_tree: &'a DataIndex<'a>,
-        filter: &mut Filter,
+        filter: &mut Selection,
         parameters: &HashMap<String, Data>,
     ) -> anyhow::Result<Self> {
         let mut condition = filter.condition.clone();
@@ -208,7 +208,7 @@ impl<'a> FilterState<'a> {
         })
     }
 
-    pub fn with_index(index_tree: &'a DataIndex<'a>, filter: &Filter) -> Self {
+    pub fn with_index(index_tree: &'a DataIndex<'a>, filter: &Selection) -> Self {
         FilterState {
             index_tree,
             index_list_index: 0,

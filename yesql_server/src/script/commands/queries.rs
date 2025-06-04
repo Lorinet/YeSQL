@@ -127,6 +127,29 @@ pub fn sort(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Resul
     }
 }
 
+pub fn filter(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
+    println!("filter: {:?}", args);
+    if args.len() != 2 {
+        return Err(anyhow!("reduce: takes exactly 2 arguments"));
+    }
+    if let (
+        Data::Opaque(Some(Opaque::QueryPipeline(left))),
+        filter_proc,
+    ) = (&args[0], &args[1])
+    {
+        let mut db_lock = lock_loaded_databases();
+        let (db, tran) = commands::get_database_and_tranx(context.clone(), &mut db_lock)?;
+        let result = db.create_filter(
+            context.clone(),
+            left.clone(),
+            filter_proc.clone(),
+        )?;
+        Ok(Data::Opaque(Some(Opaque::QueryPipeline(result))))
+    } else {
+        Err(anyhow!("filter: no active database"))
+    }
+}
+
 pub fn collect(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     if args.len() != 1 {
         return Err(anyhow!("colelct: takes exactly 1 argument"));

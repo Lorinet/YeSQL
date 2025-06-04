@@ -1,21 +1,25 @@
-use std::cmp::Ordering;
 use crate::engine::data::{Attributes, Data, Row, Variable};
 use crate::engine::query::data_index::DataIndex;
 use crate::engine::query::error::QueryError;
-use crate::engine::query::filter::Filter;
+use crate::engine::query::filter::{Filter, Selection};
 use crate::engine::query::reduction::ReductionOperator;
 use crate::engine::query::state::{FilterState, JoinState, QueryState, ReductionState, SortState};
 use crate::engine::table::Column;
 use anyhow::anyhow;
 use canopydb::Tree;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use rayon::prelude::ParallelSliceMut;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Debug)]
 pub enum QueryStage {
+    Select {
+        alternatives: Vec<Selection>,
+        current_alternative: usize,
+        next: Option<Box<QueryPipeline>>,
+    },
     Filter {
         alternatives: Vec<Filter>,
-        current_alternative: usize,
         next: Option<Box<QueryPipeline>>,
     },
     Join {
@@ -37,7 +41,7 @@ pub enum QueryStage {
         sort_uid: usize,
         sort_fields: Vec<(usize, bool)>,
         next: Box<QueryPipeline>,
-    }
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -48,18 +52,31 @@ pub struct QueryPipeline {
 }
 
 impl QueryPipeline {
-    pub fn new_filter(
-        alternatives: Vec<Filter>,
+    pub fn new_select(
+        alternatives: Vec<Selection>,
         signature: Vec<Variable>,
         active_fields: Option<Vec<usize>>,
     ) -> anyhow::Result<Self> {
         Ok(QueryPipeline {
             signature: Some(signature),
             active_fields,
-            stage: QueryStage::Filter {
+            stage: QueryStage::Select {
                 alternatives,
                 current_alternative: 0,
                 next: None,
+            },
+        })
+    }
+
+    pub fn new_filter(alternatives: Vec<Filter>, next: Option<QueryPipeline>, active_fields: Option<Vec<usize>>) -> anyhow::Result<Self> {
+        let (signature, next_active_fields) = next.clone().map(|next| next.signature_deduction()).unwrap_or((None, None));
+        let active_fields = active_fields.or(next_active_fields);
+        Ok(Self {
+            signature,
+            active_fields,
+            stage: QueryStage::Filter {
+                alternatives,
+                next: next.map(|n| Box::new(n)),
             },
         })
     }
@@ -133,7 +150,13 @@ impl QueryPipeline {
             .ok_or(anyhow!("Left signature could not be deduced"))?;
         let mut sorts = Vec::new();
         for (field_name, sort_direction) in columns_sorts.iter() {
-            sorts.push((next_signature.iter().position(|sig| sig.name == *field_name).unwrap(), sort_direction.clone()));
+            sorts.push((
+                next_signature
+                    .iter()
+                    .position(|sig| sig.name == *field_name)
+                    .unwrap(),
+                sort_direction.clone(),
+            ));
         }
         println!("SORTS INDICES: {:#?}", sorts);
         let mut pipeline = QueryPipeline {
@@ -151,7 +174,7 @@ impl QueryPipeline {
 
     pub fn next(&mut self, query_state: &mut QueryState) -> anyhow::Result<Option<Row>> {
         match &mut self.stage {
-            QueryStage::Filter {
+            QueryStage::Select {
                 alternatives,
                 current_alternative,
                 next,
@@ -322,8 +345,18 @@ impl QueryPipeline {
                     .ok_or(QueryError::InvalidReductionState)?
                     .next()
             }
-            QueryStage::Sort { sort_uid, sort_fields, next } => {
-                if query_state.sort_states.get(sort_uid).ok_or(QueryError::InvalidSortState)?.result.is_none() {
+            QueryStage::Sort {
+                sort_uid,
+                sort_fields,
+                next,
+            } => {
+                if query_state
+                    .sort_states
+                    .get(sort_uid)
+                    .ok_or(QueryError::InvalidSortState)?
+                    .result
+                    .is_none()
+                {
                     let mut rows = Vec::new();
                     while let Some(row) = next.next(query_state)? {
                         rows.push(row);
@@ -343,18 +376,35 @@ impl QueryPipeline {
                         }
                         Ordering::Equal
                     });
-                    let state = query_state.sort_states.get_mut(sort_uid).ok_or(QueryError::InvalidSortState)?;
+                    let state = query_state
+                        .sort_states
+                        .get_mut(sort_uid)
+                        .ok_or(QueryError::InvalidSortState)?;
                     state.result = Some(rows);
                     state.iter_index = 0;
                 }
-                query_state.sort_states.get_mut(sort_uid).ok_or(QueryError::InvalidSortState)?.next()
+                query_state
+                    .sort_states
+                    .get_mut(sort_uid)
+                    .ok_or(QueryError::InvalidSortState)?
+                    .next()
+            }
+            QueryStage::Filter { alternatives, next } => {
+                while let Some(row) = next.as_mut().unwrap().next(query_state)? {
+                    for alternative in alternatives.iter() {
+                        if alternative.evaluate_row(query_state, &row)? {
+                            return Ok(Some(row));
+                        }
+                    }
+                }
+                Ok(None)
             }
         }
     }
 
     pub fn signature_deduction(&self) -> (Option<Vec<Variable>>, Option<Vec<usize>>) {
         match &self.stage {
-            QueryStage::Filter { .. } => (self.signature.clone(), self.active_fields.clone()),
+            QueryStage::Select { .. } => (self.signature.clone(), self.active_fields.clone()),
             QueryStage::Join { left, right, .. } => {
                 let (mut left_signature, mut left_active_fields) = left.signature_deduction();
                 let mut left_signature = left_signature.unwrap_or(Vec::new());
@@ -421,13 +471,14 @@ impl QueryPipeline {
                 }
                 (Some(my_signature), None)
             }
-            QueryStage::Sort { next, ..} => next.signature_deduction(),
+            QueryStage::Sort { next, .. } => next.signature_deduction(),
+            QueryStage::Filter { next, .. } => next.as_ref().unwrap().signature_deduction(),
         }
     }
 
     pub fn table_names(&self) -> HashSet<String> {
         match &self.stage {
-            QueryStage::Filter {
+            QueryStage::Select {
                 alternatives, next, ..
             } => {
                 let mut indexes = alternatives
@@ -448,28 +499,41 @@ impl QueryPipeline {
             }
             QueryStage::Reduce { next, .. } => next.table_names(),
             QueryStage::Sort { next, .. } => next.table_names(),
+            QueryStage::Filter { next, .. } => next.as_ref().unwrap().table_names(),
         }
     }
 
     pub fn chain(&mut self, what: QueryPipeline) -> anyhow::Result<()> {
-        if let QueryStage::Filter {
-            alternatives, next, ..
-        } = &mut self.stage
-        {
-            if let Some(next) = next {
-                next.chain(what)
-            } else {
-                *next = Some(Box::new(what));
-                Ok(())
+        match &mut self.stage {
+            QueryStage::Select {
+                alternatives, next, ..
+            } => {
+                if let Some(next) = next {
+                    next.chain(what)
+                } else {
+                    *next = Some(Box::new(what));
+                    Ok(())
+                }
             }
-        } else {
-            Err(anyhow!("Cannot chain to a non-filter pipeline"))
+            QueryStage::Filter {
+                alternatives, next, ..
+            } => {
+                if let Some(next) = next {
+                    next.chain(what)
+                } else {
+                    *next = Some(Box::new(what));
+                    Ok(())
+                }
+            }
+            _ => {
+                Err(anyhow!("Cannot chain to a non-filter pipeline"))
+            }
         }
     }
 
     pub fn prioritise_skinny(&mut self, query_state: &QueryState) -> anyhow::Result<()> {
         match &mut self.stage {
-            QueryStage::Filter {
+            QueryStage::Select {
                 alternatives, next, ..
             } => {
                 // TODO: suspicious unwrapment, make sure to only optimize when context is valid
@@ -487,12 +551,13 @@ impl QueryPipeline {
             QueryStage::Join { .. } => Ok(()),
             QueryStage::Reduce { next, .. } => next.prioritise_skinny(query_state),
             QueryStage::Sort { next, .. } => next.prioritise_skinny(query_state),
+            QueryStage::Filter { next, .. } => next.as_mut().unwrap().prioritise_skinny(query_state),
         }
     }
 
     pub fn fattiness(&self, query_state: &QueryState) -> anyhow::Result<u64> {
         match &self.stage {
-            QueryStage::Filter { alternatives, .. } => {
+            QueryStage::Select { alternatives, .. } => {
                 alternatives.iter().map(|a| a.fattiness(query_state)).sum()
             }
             QueryStage::Join { left, right, .. } => {
@@ -500,6 +565,7 @@ impl QueryPipeline {
             }
             QueryStage::Reduce { next, .. } => next.fattiness(query_state),
             QueryStage::Sort { next, .. } => next.fattiness(query_state),
+            QueryStage::Filter { next, .. } => next.as_ref().unwrap().fattiness(query_state),
         }
     }
 
@@ -509,7 +575,7 @@ impl QueryPipeline {
         if head.is_none() {
             return (head, None);
         }
-        if let QueryStage::Filter { next, .. } = &mut head.as_mut().unwrap().stage {
+        if let QueryStage::Select { next, .. } = &mut head.as_mut().unwrap().stage {
             if next.is_none() {
                 return (head, None);
             }
@@ -517,7 +583,7 @@ impl QueryPipeline {
             let mut len = 0;
             let mut current = head.as_ref();
             while let Some(node) = current {
-                if let QueryStage::Filter { next, .. } = &node.stage {
+                if let QueryStage::Select { next, .. } = &node.stage {
                     len += 1;
                     current = next.as_ref();
                 } else {
@@ -529,14 +595,14 @@ impl QueryPipeline {
 
             let mut current_mut = head.as_mut().unwrap();
             for _ in 0..split_point_index {
-                if let QueryStage::Filter { next, .. } = &mut current_mut.stage {
+                if let QueryStage::Select { next, .. } = &mut current_mut.stage {
                     current_mut = next.as_mut().unwrap();
                 } else {
                     panic!();
                 }
             }
 
-            let second_half = if let QueryStage::Filter { next, .. } = &mut current_mut.stage {
+            let second_half = if let QueryStage::Select { next, .. } = &mut current_mut.stage {
                 next.take()
             } else {
                 panic!()
@@ -561,10 +627,10 @@ impl QueryPipeline {
                 (Some(node1), Some(node2)) => {
                     if node1.fattiness(query_state)? >= node2.fattiness(query_state)? {
                         let mut chosen_node = list1.take().unwrap();
-                        if let QueryStage::Filter { next, .. } = &mut chosen_node.stage {
+                        if let QueryStage::Select { next, .. } = &mut chosen_node.stage {
                             list1 = next.take();
                             let reinserted = current_tail.insert(chosen_node);
-                            if let QueryStage::Filter { next, .. } = &mut reinserted.stage {
+                            if let QueryStage::Select { next, .. } = &mut reinserted.stage {
                                 current_tail = next;
                             } else {
                                 panic!();
@@ -572,10 +638,10 @@ impl QueryPipeline {
                         }
                     } else {
                         let mut chosen_node = list2.take().unwrap();
-                        if let QueryStage::Filter { next, .. } = &mut chosen_node.stage {
+                        if let QueryStage::Select { next, .. } = &mut chosen_node.stage {
                             list2 = next.take();
                             let reinserted = current_tail.insert(chosen_node);
-                            if let QueryStage::Filter { next, .. } = &mut reinserted.stage {
+                            if let QueryStage::Select { next, .. } = &mut reinserted.stage {
                                 current_tail = next;
                             } else {
                                 panic!();
@@ -608,7 +674,7 @@ impl QueryPipeline {
             return Ok(head);
         }
         match &mut head.as_mut().unwrap().stage {
-            QueryStage::Filter { next, .. } => {
+            QueryStage::Select { next, .. } => {
                 if next.is_none() {
                     return Ok(head);
                 }
@@ -638,6 +704,10 @@ impl QueryPipeline {
             }
             QueryStage::Sort { next, .. } => {
                 *next = Box::new(next.clone().optimize(query_state)?);
+                Ok(head)
+            }
+            QueryStage::Filter { next, .. } => {
+                *next = Some(Box::new(next.clone().unwrap().optimize(query_state)?));
                 Ok(head)
             }
         }
@@ -689,7 +759,7 @@ impl QueryPipeline {
         sort_uid: &mut usize,
     ) -> anyhow::Result<()> {
         match &mut self.stage {
-            QueryStage::Filter {
+            QueryStage::Select {
                 alternatives, next, ..
             } => {
                 for filter in alternatives.iter_mut() {
@@ -716,7 +786,7 @@ impl QueryPipeline {
                         filter_uid,
                         join_uid,
                         reduction_uid,
-                        sort_uid
+                        sort_uid,
                     )?;
                 }
                 Ok(())
@@ -744,7 +814,7 @@ impl QueryPipeline {
                     filter_uid,
                     join_uid,
                     reduction_uid,
-                    sort_uid
+                    sort_uid,
                 )?;
                 right.init_state(
                     query_state,
@@ -753,7 +823,7 @@ impl QueryPipeline {
                     filter_uid,
                     join_uid,
                     reduction_uid,
-                    sort_uid
+                    sort_uid,
                 )?;
                 Ok(())
             }
@@ -787,11 +857,15 @@ impl QueryPipeline {
                     filter_uid,
                     join_uid,
                     reduction_uid,
-                    sort_uid
+                    sort_uid,
                 )?;
                 Ok(())
             }
-            QueryStage::Sort {sort_uid: this_sort_uid, next, ..} => {
+            QueryStage::Sort {
+                sort_uid: this_sort_uid,
+                next,
+                ..
+            } => {
                 *this_sort_uid = *sort_uid;
                 *sort_uid += 1;
                 query_state.sort_states.insert(
@@ -801,14 +875,17 @@ impl QueryPipeline {
                         iter_index: 0,
                     },
                 );
-                next.init_state(query_state,
-                                indexes_trees,
-                                parameters,
-                                filter_uid,
-                                join_uid,
-                                reduction_uid,
-                                sort_uid)
+                next.init_state(
+                    query_state,
+                    indexes_trees,
+                    parameters,
+                    filter_uid,
+                    join_uid,
+                    reduction_uid,
+                    sort_uid,
+                )
             }
+            QueryStage::Filter { next, .. } => next.as_mut().unwrap().init_state(query_state, indexes_trees, parameters, filter_uid, join_uid, reduction_uid, sort_uid),
         }
     }
 
@@ -818,7 +895,7 @@ impl QueryPipeline {
         parameters: &HashMap<String, Data>,
     ) -> anyhow::Result<()> {
         match &mut self.stage {
-            QueryStage::Filter {
+            QueryStage::Select {
                 alternatives, next, ..
             } => {
                 for filter in alternatives.iter_mut() {
@@ -848,6 +925,10 @@ impl QueryPipeline {
             }
             QueryStage::Sort { next, .. } => {
                 next.set_parameters(query_state, parameters)?;
+                Ok(())
+            }
+            QueryStage::Filter { next, .. } => {
+                next.as_mut().unwrap().set_parameters(query_state, parameters)?;
                 Ok(())
             }
         }

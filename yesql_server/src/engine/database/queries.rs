@@ -220,4 +220,30 @@ impl Database {
         };
         Ok(pipeline)
     }
+
+    pub fn create_filter(
+        &mut self,
+        context: Arc<Mutex<ProgramContext>>,
+        next: QueryPipeline,
+        filter: Data,
+    ) -> anyhow::Result<QueryPipeline> {
+
+        let idiot = query::filter_builder::FilterBuilder::new(
+            context,
+            next,
+        );
+        println!("FILTER: {:#?}", filter);
+        let pipeline = match filter {
+            Data::Procedure(Some(filter)) => idiot.assemble_pipeline(*filter)?,
+            Data::List(Some(proj)) => {
+                idiot.projection(proj.iter().map(|data| data.as_string()).collect())?
+            }
+            Data::String(Some(proj)) => idiot.projection(Some(vec![proj.clone()]))?,
+            _ => {
+                return Err(anyhow!("Invalid filter condition"));
+            }
+        };
+        println!("PIPELINE: {:#?}", pipeline);
+        Ok(pipeline)
+    }
 }

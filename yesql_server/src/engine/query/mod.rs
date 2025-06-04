@@ -8,6 +8,7 @@ pub mod pipeline;
 pub mod reduction;
 pub mod reduction_builder;
 pub mod sort_builder;
+pub mod filter_builder;
 
 use crate::engine;
 use crate::engine::data::{bytes_to_row, Data, Procedure, ID};

@@ -82,8 +82,23 @@ impl QueryCondition {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug, Clone)]
 pub struct Filter {
+    pub column_index: usize,
+    pub negative: bool,
+    pub condition: QueryCondition,
+}
+
+impl Filter {
+    pub fn evaluate_row(&self, query_state: &QueryState, row: &Row) -> anyhow::Result<bool> {
+        let eval = self.condition
+            .evaluate(row[self.column_index].clone())?;
+        Ok(if self.negative { !eval } else { eval })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Selection {
     pub filter_uid: usize,
     pub table_name: String,
     pub index_column_name: String,
@@ -92,7 +107,7 @@ pub struct Filter {
     pub condition: QueryCondition,
 }
 
-impl Filter {
+impl Selection {
     pub fn evaluate_row(&self, query_state: &QueryState, row: &Row) -> anyhow::Result<bool> {
         let filter_state = query_state
             .filter_states
@@ -156,7 +171,7 @@ impl Filter {
     }
 
     pub fn negate(self) -> Self {
-        Filter {
+        Selection {
             negative: !self.negative,
             ..self
         }

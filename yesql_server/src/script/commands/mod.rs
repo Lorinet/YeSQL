@@ -12,7 +12,7 @@ mod data;
 mod database;
 mod index;
 mod insert;
-mod select;
+mod queries;
 mod table;
 mod transaction;
 mod yank;
@@ -43,12 +43,13 @@ lazy_static! {
         table.insert(String::from("delete_index"),ProgramContext::from_function(None, "delete_index", index::delete_index));
         table.insert(String::from("inspect_table"), ProgramContext::from_function(None, "inspect_table", table::inspect_table));
         table.insert(String::from("insert"), ProgramContext::from_function(None, "insert", insert::insert));
-        table.insert(String::from("select"), ProgramContext::from_function(None, "select", select::select));
-        table.insert(String::from("join"), ProgramContext::from_function(None, "join", select::join));
-        table.insert(String::from("left_join"), ProgramContext::from_function(None, "left_join", select::left_join));
-        table.insert(String::from("reduce"), ProgramContext::from_function(None, "reduce", select::reduce));
-        table.insert(String::from("sort"), ProgramContext::from_function(None, "sort", select::sort));
-        table.insert(String::from("collect"), ProgramContext::from_function(None, "collect", select::collect));
+        table.insert(String::from("select"), ProgramContext::from_function(None, "select", queries::select));
+        table.insert(String::from("filter"), ProgramContext::from_function(None, "filter", queries::filter));
+        table.insert(String::from("join"), ProgramContext::from_function(None, "join", queries::join));
+        table.insert(String::from("left_join"), ProgramContext::from_function(None, "left_join", queries::left_join));
+        table.insert(String::from("reduce"), ProgramContext::from_function(None, "reduce", queries::reduce));
+        table.insert(String::from("sort"), ProgramContext::from_function(None, "sort", queries::sort));
+        table.insert(String::from("collect"), ProgramContext::from_function(None, "collect", queries::collect));
         table.insert(String::from("yank"), ProgramContext::from_function(None, "yank", yank::yank));
 
         table.insert(String::from("random"), ProgramContext::from_function(None, "random", data::random));
