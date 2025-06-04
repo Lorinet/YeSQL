@@ -110,12 +110,18 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
     );
 
     if (fileName != null && fileName.isNotEmpty) {
+      String? selectedDirectory = await FilePicker.platform.getDirectoryPath();
+      if (selectedDirectory == null) {
+        ftoast.showToast(
+            child: Popup(
+              success: false,
+              text: "File creation failed",
+            ),
+        );
+        return;
+      }
       try {
-        // use path_provider to get
-        // an application-specific directory (e.g., documents directory).
-        // for now, let's use the current working directory
-        final appDirectory = Directory.current;
-        final filePath = p.join(appDirectory.path, fileName);
+        final filePath = p.join(selectedDirectory, fileName);
         final file = File(filePath);
 
         if (await file.exists()) {
