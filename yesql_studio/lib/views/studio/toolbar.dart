@@ -15,8 +15,16 @@ import '../../data/server.dart';
 class Toolbar extends ConsumerWidget implements PreferredSizeWidget {
   final Server server;
   final FToast ftoast;
+  final Future<void> Function(BuildContext context, FToast ftoast) onCreateNewFile;
+  final Future<void> Function(BuildContext context, FToast ftoast) onOpenFile;
 
-  const Toolbar({super.key, required this.server, required this.ftoast});
+  const Toolbar({
+    super.key,
+    required this.server,
+    required this.ftoast,
+    required this.onCreateNewFile,
+    required this.onOpenFile,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -62,148 +70,149 @@ class Toolbar extends ConsumerWidget implements PreferredSizeWidget {
             ref
                 .watch(getDatabases)
                 .when(
-                  data: (databases) {
-                    List<String> dbs = ["Select database"];
-                    dbs.addAll(databases);
-                    return Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Row(
-                        children: [
-                          DropdownButtonHideUnderline(
-                            child: Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(12),
-                                color: AppColors.greenCode,
-                              ),
-                              child: DropdownButton<String>(
-                                icon: const PhosphorIcon(
-                                  PhosphorIconsBold.caretDoubleDown,
-                                  color: AppColors.superlightGreen,
-                                  size: 22,
-                                ),
-                                style: AppFonts.code.copyWith(
-                                  color: AppColors.superlightGreen,
-                                  fontWeight: FontWeight.w500,
-                                  fontSize: 18,
-                                ),
-                                dropdownColor: AppColors.darkGreen,
-                                isDense: true,
-                                borderRadius: BorderRadius.circular(12),
-                                padding: const EdgeInsets.only(
-                                  left: 12,
-                                  right: 8,
-                                  top: 10,
-                                  bottom: 10,
-                                ),
-
-                                value: ref.watch(selectedDatabase),
-                                onChanged: (db) {
-                                  try {
-                                    ref
-                                        .read(selectedDatabase.notifier)
-                                        .setSelectedDatabase(db);
-                                  } catch (err) {
-                                    ftoast.showToast(
-                                      child: Popup(
-                                        success: false,
-                                        text: err.toString(),
-                                      ),
-                                    );
-                                  }
-                                },
-                                items:
-                                    dbs
-                                        .asMap()
-                                        .map(
-                                          (i, db) => MapEntry(
-                                            i,
-                                            DropdownMenuItem(
-                                              value: i == 0 ? null : db,
-                                              child: Padding(
-                                                padding: const EdgeInsets.only(
-                                                  right: 10,
-                                                ),
-                                                child: Text(db),
-                                              ),
-                                            ),
-                                          ),
-                                        )
-                                        .values
-                                        .toList(),
-                              ),
-                            ),
+              data: (databases) {
+                List<String> dbs = ["Select database"];
+                dbs.addAll(databases);
+                return Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Row(
+                    children: [
+                      DropdownButtonHideUnderline(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            color: AppColors.greenCode,
                           ),
-                          const WidgetSpacer(width: 6),
-                          Text(
-                            " <==> ",
+                          child: DropdownButton<String>(
+                            icon: const PhosphorIcon(
+                              PhosphorIconsBold.caretDoubleDown,
+                              color: AppColors.superlightGreen,
+                              size: 22,
+                            ),
                             style: AppFonts.code.copyWith(
-                              color: AppColors.darkGreen,
-                              fontWeight: FontWeight.w700,
+                              color: AppColors.superlightGreen,
+                              fontWeight: FontWeight.w500,
                               fontSize: 18,
                             ),
-                          ),
-                          const WidgetSpacer(width: 6),
-                          Button(
-                            width: 45,
-                            height: 45,
-                            variant: ButtonVariant.mainToolbarButton,
-                            icon: PhosphorIcon(
-                              PhosphorIconsBold.arrowsClockwise,
-                              color: AppColors.superlightGreen,
-                              size: 24,
+                            dropdownColor: AppColors.darkGreen,
+                            isDense: true,
+                            borderRadius: BorderRadius.circular(12),
+                            padding: const EdgeInsets.only(
+                              left: 12,
+                              right: 8,
+                              top: 10,
+                              bottom: 10,
                             ),
-                            onPressed: () {
-                              ref.read(databaseStateMessage.notifier).setQueryState("");
-                              ref.refresh(getDatabases);
-                              ref.refresh(getTables);
-                            },
-                          ),
-                          const WidgetSpacer(width: 6),
-                          Button(
-                            width: 45,
-                            height: 45,
-                            variant: ButtonVariant.mainToolbarBlueButton,
-                            icon: PhosphorIcon(
-                              PhosphorIconsBold.folderOpen,
-                              color: AppColors.superlightGreen,
-                              size: 24,
-                            ),
-                            onPressed: () {
-                              throw "Unimplemented";
-                            },
-                          ),
-                          const WidgetSpacer(width: 6),
-                          Button(
-                            width: 45,
-                            height: 45,
-                            variant: ButtonVariant.mainToolbarOrangeButton,
-                            icon: PhosphorIcon(
-                              PhosphorIconsBold.plus,
-                              color: Colors.white,
-                              size: 24,
-                            ),
-                            onPressed: () {
-                              throw "Unimplemented";
-                            },
-                          ),
-                        ],
-                      ),
-                    );
-                  },
 
-                  loading: () => const CircularProgressIndicator(),
-                  error: (err, _) {
-                    WidgetsBinding.instance.addPostFrameCallback(
-                      (a) => ftoast.showToast(
-                        child: Popup(
-                          success: false,
-                          text: "Failed to query databases",
+                            value: ref.watch(selectedDatabase),
+                            onChanged: (db) {
+                              try {
+                                ref
+                                    .read(selectedDatabase.notifier)
+                                    .setSelectedDatabase(db);
+                              } catch (err) {
+                                ftoast.showToast(
+                                  child: Popup(
+                                    success: false,
+                                    text: err.toString(),
+                                  ),
+                                );
+                              }
+                            },
+                            items:
+                            dbs
+                                .asMap()
+                                .map(
+                                  (i, db) => MapEntry(
+                                i,
+                                DropdownMenuItem(
+                                  value: i == 0 ? null : db,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(
+                                      right: 10,
+                                    ),
+                                    child: Text(db),
+                                  ),
+                                ),
+                              ),
+                            )
+                                .values
+                                .toList(),
+                          ),
                         ),
                       ),
-                    );
-                    return Container();
-                  },
-                ),
+                      const WidgetSpacer(width: 6),
+                      Text(
+                        " <==> ",
+                        style: AppFonts.code.copyWith(
+                          color: AppColors.darkGreen,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 18,
+                        ),
+                      ),
+                      const WidgetSpacer(width: 6),
+                      Button(
+                        width: 45,
+                        height: 45,
+                        variant: ButtonVariant.mainToolbarButton,
+                        icon: PhosphorIcon(
+                          PhosphorIconsBold.arrowsClockwise,
+                          color: AppColors.superlightGreen,
+                          size: 24,
+                        ),
+                        onPressed: () {
+                          ref.read(databaseStateMessage.notifier).setQueryState("");
+                          ref.refresh(getDatabases);
+                          ref.refresh(getTables);
+                        },
+                      ),
+                      const WidgetSpacer(width: 6),
+                      Button(
+                        width: 45,
+                        height: 45,
+                        variant: ButtonVariant.mainToolbarBlueButton,
+                        icon: PhosphorIcon(
+                          PhosphorIconsBold.folderOpen,
+                          color: AppColors.superlightGreen,
+                          size: 24,
+                        ),
+                        onPressed: () async {
+                          await onOpenFile(context, ftoast);
+                        },
+                      ),
+                      const WidgetSpacer(width: 6),
+                      Button(
+                        width: 45,
+                        height: 45,
+                        variant: ButtonVariant.mainToolbarOrangeButton,
+                        icon: PhosphorIcon(
+                          PhosphorIconsBold.plus,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                        onPressed: () async {
+                          // Call the new callback function
+                          await onCreateNewFile(context, ftoast);
+                        },
+                      ),
+                    ],
+                  ),
+                );
+              },
+
+              loading: () => const CircularProgressIndicator(),
+              error: (err, _) {
+                WidgetsBinding.instance.addPostFrameCallback(
+                      (a) => ftoast.showToast(
+                    child: Popup(
+                      success: false,
+                      text: "Failed to query databases",
+                    ),
+                  ),
+                );
+                return Container();
+              },
+            ),
           ],
         ],
       ),

@@ -1,35 +1,27 @@
-import 'dart:convert';
 import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_code_editor/flutter_code_editor.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
-import 'package:flutter_highlight/themes/arduino-light.dart';
-import 'package:flutter_highlight/themes/dracula.dart';
 import 'package:flutter_resizable_container/flutter_resizable_container.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluttertoast/fluttertoast.dart';
-import 'package:highlight/languages/haskell.dart';
-import 'package:highlight/languages/java.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:tabbed_view/tabbed_view.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:yesql_studio/app/colors.dart';
 import 'package:yesql_studio/app/data_interop.dart';
 import 'package:yesql_studio/app/fonts.dart';
-import 'package:yesql_studio/app/router.dart';
 import 'package:yesql_studio/app/yesqlang.dart';
 import 'package:yesql_studio/riverpods/database_query_provider.dart';
-import 'package:yesql_studio/ui/button.dart';
 import 'package:yesql_studio/ui/popup.dart';
 import 'package:yesql_studio/views/studio/toolbar.dart';
-
+import 'package:file_picker/file_picker.dart';
 import '../../data/data.dart';
-import '../../data/server.dart';
 import '../../riverpods/server_provider.dart';
 import '../../ui/code_pad.dart';
 import '../../ui/data_table_ex.dart';
 import '../../ui/spacer.dart';
+import 'package:path/path.dart' as p;
 
 class StudioScreen extends ConsumerStatefulWidget {
   const StudioScreen({super.key});
@@ -41,30 +33,218 @@ class StudioScreen extends ConsumerStatefulWidget {
 class _StudioScreenState extends ConsumerState<StudioScreen> {
   late TabbedViewController tabbedViewController;
   final FToast ftoast = FToast();
+  // stores the path of the file associated with a tab
+  final Map<int, String> _tabFilePaths = {};
 
   @override
   void initState() {
     super.initState();
     windowManager.maximize();
     debugPrint("INITSTATE");
-    tabbedViewController = TabbedViewController([
-      TabData(
-        text: "Tab 1",
-        leading: codeTabIcon,
-        content: codePage(),
-        keepAlive: true,
-      ),
-    ]);
+    tabbedViewController = TabbedViewController([]);
     ftoast.init(context);
   }
 
+  // modified codePage to accept initial content
+  Widget codePage({String initialContent = "", String? filePath}) => CodePad(
+    code: initialContent,
+    dataCallback:
+        (header, rows) => createTabWithData(header, rows, false, null, null),
+    filePath: filePath, // pass the file path to CodePad
+  );
+
+  // handles creating a new .yes file and tab
+  Future<void> _createNewYesFileAndTab(BuildContext context, FToast ftoast) async {
+    String? fileName = await showDialog<String>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        String? inputFileName;
+        return AlertDialog(
+          backgroundColor: AppColors.background,
+          title: Text("New .yes File", style: AppFonts.toolbarTitle.copyWith(color: AppColors.darkGreen)),
+          content: TextField(
+            onChanged: (value) {
+              inputFileName = value;
+            },
+            decoration: InputDecoration(
+              hintText: "Enter file name (e.g., my_query.yes)",
+              hintStyle: AppFonts.code.copyWith(color: AppColors.gray),
+              enabledBorder: OutlineInputBorder(
+                borderSide: BorderSide(color: AppColors.darkGreen),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderSide: BorderSide(color: AppColors.orange),
+              ),
+            ),
+            style: AppFonts.code.copyWith(color: AppColors.black),
+          ),
+          actions: <Widget>[
+            TextButton(
+              child: Text("Cancel", style: AppFonts.code.copyWith(color: AppColors.gray)),
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+              },
+            ),
+            TextButton(
+              child: Text("Create", style: AppFonts.code.copyWith(color: AppColors.darkGreen)),
+              onPressed: () {
+                if (inputFileName != null && inputFileName!.isNotEmpty) {
+                  // Ensure .yes extension
+                  if (!inputFileName!.endsWith('.yes')) {
+                    inputFileName = '$inputFileName.yes';
+                  }
+                  Navigator.of(dialogContext).pop(inputFileName);
+                } else {
+                  ftoast.showToast(
+                    child: Popup(
+                      success: false,
+                      text: "File name cannot be empty.",
+                    ),
+                  );
+                }
+              },
+            ),
+          ],
+        );
+      },
+    );
+
+    if (fileName != null && fileName.isNotEmpty) {
+      try {
+        // use path_provider to get
+        // an application-specific directory (e.g., documents directory).
+        // for now, let's use the current working directory
+        final appDirectory = Directory.current;
+        final filePath = p.join(appDirectory.path, fileName);
+        final file = File(filePath);
+
+        if (await file.exists()) {
+          ftoast.showToast(
+            child: Popup(
+              success: false,
+              text: "File '$fileName' already exists. Please choose a different name.",
+            ),
+          );
+          return;
+        }
+
+        await file.writeAsString(""); // create an empty file
+
+        final newTabIndex = tabbedViewController.tabs.length;
+        tabbedViewController.addTab(
+          TabData(
+            text: fileName,
+            leading: codeTabIcon,
+            content: codePage(initialContent: "", filePath: filePath), // pass the file path
+            keepAlive: true,
+          ),
+        );
+        tabbedViewController.selectedIndex = newTabIndex;
+        _tabFilePaths[newTabIndex] = filePath; // store the file path for the new tab
+
+        ftoast.showToast(
+          child: Popup(
+            success: true,
+            text: "File '$fileName' created and new tab opened!",
+          ),
+        );
+      } catch (e) {
+        ftoast.showToast(
+          child: Popup(
+            success: false,
+            text: "Failed to create file: $e",
+          ),
+        );
+      }
+    }
+  }
+
+  // handles opening an existing .yes file and tab
+  Future<void> _openExistingYesFileAndTab(BuildContext context, FToast ftoast) async {
+    try {
+      FilePickerResult? result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['yes'],
+      );
+
+      if (result != null && result.files.single.path != null) {
+        final String filePath = result.files.single.path!;
+        final File file = File(filePath);
+
+        if (!await file.exists()) {
+          ftoast.showToast(
+            child: Popup(
+              success: false,
+              text: "Selected file does not exist.",
+            ),
+          );
+          return;
+        }
+
+        final String fileContent = await file.readAsString();
+        final String fileName = p.basename(filePath);
+
+        // check if a tab for this file is already open
+        bool tabAlreadyOpen = false;
+        for (int i = 0; i < tabbedViewController.tabs.length; i++) {
+          if (_tabFilePaths.containsKey(i) && _tabFilePaths[i] == filePath) {
+            tabbedViewController.selectedIndex = i; // select the existing tab
+            tabAlreadyOpen = true;
+            ftoast.showToast(
+              child: Popup(
+                success: true,
+                text: "File '$fileName' is already open. Switched to existing tab.",
+              ),
+            );
+            break;
+          }
+        }
+
+        if (!tabAlreadyOpen) {
+          final newTabIndex = tabbedViewController.tabs.length;
+          tabbedViewController.addTab(
+            TabData(
+              text: fileName,
+              leading: codeTabIcon,
+              content: codePage(initialContent: fileContent, filePath: filePath),
+              keepAlive: true,
+            ),
+          );
+          tabbedViewController.selectedIndex = newTabIndex;
+          _tabFilePaths[newTabIndex] = filePath; // store the file path for the new tab
+
+          ftoast.showToast(
+            child: Popup(
+              success: true,
+              text: "File '$fileName' opened successfully!",
+            ),
+          );
+        }
+      } else {
+        ftoast.showToast(
+          child: Popup(
+            success: false,
+            text: "File selection cancelled.",
+          ),
+        );
+      }
+    } catch (e) {
+      ftoast.showToast(
+        child: Popup(
+          success: false,
+          text: "Failed to open file: $e",
+        ),
+      );
+    }
+  }
+
   Widget dataPage(
-    List<Signature> header,
-    List<List<Data>> rows,
-    bool editable,
-    String? provenienceDatabase,
-    String? provenienceTable,
-  ) {
+      List<Signature> header,
+      List<List<Data>> rows,
+      bool editable,
+      String? provenienceDatabase,
+      String? provenienceTable,
+      ) {
     return DataTableEx(
       header: header,
       rows: rows,
@@ -73,51 +253,6 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
       provenienceTable: provenienceTable,
     );
   }
-
-  Widget codePage() => CodePad(
-    code: """
-[
-    delete_database "students"
-    create_database "students"
-    use_database "students"
-    create_table ("Schools", (integer id >>= key >>= autoincrement, string name))
-    create_table ("Parents", (integer id >>= key >>= autoincrement, string name))
-    create_table ("Students", (integer id >>= key >>= autoincrement, string name, integer idSchool >>= reference ("Schools", "id")))
-    create_table ("StudentsParents", (integer idStudent >>= reference ("Students", "id"), integer idParent >>= reference ("Parents", "id")))
-    write_transaction
-
-    let integer n = 100000
-
-    let integer i = 0
-    while (i < n) |=> [
-        insert ("Schools", ("name": random_name))
-        insert ("Parents", ("name": random_name))
-        message ("Inserted school + parent: " + i)
-        i = i + 1
-    ]
-
-    i = 0
-    while (i < n) |=> [
-        let integer sch = random (0, n)
-        let integer par = random (0, n)
-        insert ("Students", ("name": random_name, "idSchool": sch))
-        insert ("StudentsParents", ("idStudent": i, "idParent": par))
-        message ("Inserted student + parent link: " + i)
-        i = i + 1
-    ]
-    commit
-
-    message "Done"
-]
-go
-
-use_database "screws"
-"Screws" >>= select >>= join ("Manufacturers", ("name") -> id == Screws.manufacturer) >>= reduce (("Manufacturers.name") -> (Screws.price >>= maximum, Screws.id >>= count, Screws.price >>= average)) >>= join ("Client", (("name") -> budget > Screws.price.maximum)) >>= collect
-go
-""",
-    dataCallback:
-        (header, rows) => createTabWithData(header, rows, false, null, null),
-  );
 
   static Widget tabIcon(IconData icon) => Padding(
     padding: const EdgeInsets.only(right: 4),
@@ -131,12 +266,12 @@ go
       tabIcon(PhosphorIconsBold.table);
 
   void createTabWithData(
-    header,
-    rows,
-    bool editable,
-    String? provenienceDatabase,
-    String? provenienceTable,
-  ) {
+      header,
+      rows,
+      bool editable,
+      String? provenienceDatabase,
+      String? provenienceTable,
+      ) {
     tabbedViewController.addTab(
       TabData(
         text: "Query Results",
@@ -268,7 +403,7 @@ go
   Widget build(BuildContext context) {
     var server = ref.watch(serverProvider);
     if (server.server == null) {
-      return Center(child: CircularProgressIndicator());
+      return const Center(child: CircularProgressIndicator());
     }
     var codeController = CodeController(
       text: ref.watch(databaseStateMessage),
@@ -276,7 +411,12 @@ go
       readOnly: true,
     );
     return Scaffold(
-      appBar: Toolbar(server: server.server!, ftoast: ftoast),
+      appBar: Toolbar(
+        server: server.server!,
+        ftoast: ftoast,
+        onCreateNewFile: _createNewYesFileAndTab, // Pass the new method
+        onOpenFile: _openExistingYesFileAndTab,
+      ),
       body: ResizableContainer(
         direction: Axis.horizontal,
         children: [
@@ -303,62 +443,62 @@ go
                   ref
                       .watch(getTables)
                       .when(
-                        data:
-                            (tables) => Expanded(
-                              child: ListView(
-                                children:
-                                    tables
-                                        .map(
-                                          (tab) => Material(
-                                            child: ContextMenuRegion(
-                                              contextMenu: ContextMenu(
-                                                entries: [
-                                                  MenuItem(
-                                                    label: "Open",
-                                                    onSelected:
-                                                        () => queryTable(tab),
-                                                  ),
-                                                  MenuItem(
-                                                    label: "Delete",
-                                                    onSelected:
-                                                        () => deleteTable(tab),
-                                                  ),
-                                                ],
-                                              ),
-                                              child: ListTile(
-                                                visualDensity:
-                                                    VisualDensity.compact,
-                                                tileColor: AppColors.background,
-                                                selectedColor:
-                                                    AppColors.lightGreen,
-                                                splashColor:
-                                                    AppColors.lightGreen,
-                                                hoverColor:
-                                                    AppColors.superlightGreen,
-                                                onTap: () => queryTable(tab),
-                                                titleTextStyle: AppFonts.code
-                                                    .copyWith(
-                                                      color: AppColors.gray,
-                                                      fontWeight:
-                                                          FontWeight.w500,
-                                                      fontSize: 18,
-                                                    ),
-                                                title: Text(tab),
-                                              ),
-                                            ),
-                                          ),
-                                        )
-                                        .toList(),
+                    data:
+                        (tables) => Expanded(
+                      child: ListView(
+                        children:
+                        tables
+                            .map(
+                              (tab) => Material(
+                            child: ContextMenuRegion(
+                              contextMenu: ContextMenu(
+                                entries: [
+                                  MenuItem(
+                                    label: "Open",
+                                    onSelected:
+                                        () => queryTable(tab),
+                                  ),
+                                  MenuItem(
+                                    label: "Delete",
+                                    onSelected:
+                                        () => deleteTable(tab),
+                                  ),
+                                ],
+                              ),
+                              child: ListTile(
+                                visualDensity:
+                                VisualDensity.compact,
+                                tileColor: AppColors.background,
+                                selectedColor:
+                                AppColors.lightGreen,
+                                splashColor:
+                                AppColors.lightGreen,
+                                hoverColor:
+                                AppColors.superlightGreen,
+                                onTap: () => queryTable(tab),
+                                titleTextStyle: AppFonts.code
+                                    .copyWith(
+                                  color: AppColors.gray,
+                                  fontWeight:
+                                  FontWeight.w500,
+                                  fontSize: 18,
+                                ),
+                                title: Text(tab),
                               ),
                             ),
-                        loading: () => const CircularProgressIndicator(),
-                        error: (err, _) {
-                          ftoast.showToast(
-                            child: Popup(success: false, text: err.toString()),
-                          );
-                          return Container();
-                        },
+                          ),
+                        )
+                            .toList(),
                       ),
+                    ),
+                    loading: () => const CircularProgressIndicator(),
+                    error: (err, _) {
+                      ftoast.showToast(
+                        child: Popup(success: false, text: err.toString()),
+                      );
+                      return Container();
+                    },
+                  ),
                 ],
               ),
             ),
