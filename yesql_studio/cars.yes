@@ -1,0 +1,49 @@
+[
+    delete_database "indexdb"
+    create_database "indexdb"
+    use_database "indexdb"
+    message "Before"
+    create_table ("Cars", (integer id >>= default 0 >>= key, string name >>= default "Car" >>= unique, float price))
+
+    write_transaction
+    message "Tranx"
+    message "Inserting"
+    insert ("Cars", ("id": 22, "name": "Dacia Logam", "price": 500.12))
+    commit
+
+
+    create_index ("CarsByPrice", "Cars", "price")
+    message "Created index"
+    write_transaction
+    insert ("Cars", ("id": 1, "name": "Traband", "price": 834.3))
+    insert ("Cars", ("id": 3, "name": "BMW", "price": 1212.12))
+    insert ("Cars", ("id": 6, "name": "Bentley Continental GT", "price": 1123443.22))
+    insert ("Cars", ("id": 2, "name": "Skoda Octavia", "price": 750.99))
+    insert ("Cars", ("id": 5, "name": "lada", "price": 50.99))
+    insert ("Cars", ("id": 4, "name": "Maybach S680", "price": 240292.56))
+    insert ("Cars", ("id": 7, "name": "supra", "price": 829922.56))
+    insert ("Cars", ("id": 64, "name": "Kicsi kocsi suzuki", "price": 1212.12))
+    insert ("Cars", ("name": "valami", "price": 1212.12))
+    insert ("Cars", ("id": 13, "name": "Bentley Continental GT #2", "price": 1123443.22))
+    commit
+    dump
+
+
+    create_table ("Drivers", (integer id >>= key >>= default 10 >>= autoincrement, string name >>= unique, integer car_id >>= reference ("Cars", "id") >>= unique))
+
+    write_transaction
+    insert ("Drivers", ("name": "Kovacs Lorand Jr.", "car_id": 4))
+    insert ("Drivers", ("name": "Alberto Gucci Linguraru V", "car_id": 22))
+    insert ("Drivers", ("name": "Tom-Mac-Bill-Bob Constantin Cojocaru", "car_id": 64))
+    insert ("Drivers", ("name": "Antonio Brus-li Danciulescu", "car_id": 1))
+
+    yank ("Drivers", 10)
+    yank ("Cars", 4)
+    yank ("Drivers", 11)
+    revert
+
+    dump
+
+    select ("Cars", () -> (id <= 7)) >>= collect
+]
+go

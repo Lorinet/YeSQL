@@ -61,7 +61,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
         String? inputFileName;
         return AlertDialog(
           backgroundColor: AppColors.background,
-          title: Text("New .yes File", style: AppFonts.toolbarTitle.copyWith(color: AppColors.darkGreen)),
+          title: Text("New Query", style: AppFonts.toolbarTitle.copyWith(color: AppColors.darkGreen)),
           content: TextField(
             onChanged: (value) {
               inputFileName = value;
