@@ -112,12 +112,6 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
     if (fileName != null && fileName.isNotEmpty) {
       String? selectedDirectory = await FilePicker.platform.getDirectoryPath();
       if (selectedDirectory == null) {
-        ftoast.showToast(
-            child: Popup(
-              success: false,
-              text: "File creation failed",
-            ),
-        );
         return;
       }
       try {
@@ -147,13 +141,6 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
         );
         tabbedViewController.selectedIndex = newTabIndex;
         _tabFilePaths[newTabIndex] = filePath; // store the file path for the new tab
-
-        ftoast.showToast(
-          child: Popup(
-            success: true,
-            text: "File '$fileName' created and new tab opened!",
-          ),
-        );
       } catch (e) {
         ftoast.showToast(
           child: Popup(
@@ -190,18 +177,11 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
         final String fileContent = await file.readAsString();
         final String fileName = p.basename(filePath);
 
-        // check if a tab for this file is already open
         bool tabAlreadyOpen = false;
         for (int i = 0; i < tabbedViewController.tabs.length; i++) {
           if (_tabFilePaths.containsKey(i) && _tabFilePaths[i] == filePath) {
-            tabbedViewController.selectedIndex = i; // select the existing tab
+            tabbedViewController.selectedIndex = i;
             tabAlreadyOpen = true;
-            ftoast.showToast(
-              child: Popup(
-                success: true,
-                text: "File '$fileName' is already open. Switched to existing tab.",
-              ),
-            );
             break;
           }
         }
@@ -217,22 +197,8 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
             ),
           );
           tabbedViewController.selectedIndex = newTabIndex;
-          _tabFilePaths[newTabIndex] = filePath; // store the file path for the new tab
-
-          ftoast.showToast(
-            child: Popup(
-              success: true,
-              text: "File '$fileName' opened successfully!",
-            ),
-          );
+          _tabFilePaths[newTabIndex] = filePath;
         }
-      } else {
-        ftoast.showToast(
-          child: Popup(
-            success: false,
-            text: "File selection cancelled.",
-          ),
-        );
       }
     } catch (e) {
       ftoast.showToast(

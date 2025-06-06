@@ -111,7 +111,6 @@ class CodePadState extends ConsumerState<CodePad> {
               const WidgetSpacer(width: 6),
               Button(
                   onPressed: () async {
-                    // --- Implement Save Logic Here ---
                     if (_currentFilePath == null || _currentFilePath!.isEmpty) {
                       ftoast.showToast(
                         child: Popup(
@@ -128,7 +127,7 @@ class CodePadState extends ConsumerState<CodePad> {
                       ftoast.showToast(
                         child: Popup(
                           success: true,
-                          text: "File saved successfully!",
+                          text: "Saved",
                         ),
                       );
                     } catch (e) {

@@ -88,11 +88,8 @@ impl Default for ProgramContext {
 
 impl Drop for ProgramContext {
     fn drop(&mut self) {
-        println!("Dropping scope");
         if let Some(tranx) = self.active_transaction.take() {
-            println!("Committing tranx on scope exit???");
             if let Ok(tranx) = Arc::try_unwrap(tranx) {
-                println!("Committing tranx on scope exit");
                 SendWrapper::take(tranx).commit().expect("Failed to commit transaction")
             }
         }

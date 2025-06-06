@@ -1,19 +1,5 @@
-use_database "indexdb"
-filter_test (() -> (id > 1) && (price < 10000.0 || (id >= 3 && price > 500)))
-go
-
-use_database "indexdb"
-filter_test (() -> (id > 6) && (price < 10000.0))
-go
-exit
-
-use_database "indexdb"
-filter_test (() -> (id > 6) && (price < 10000.0 || (id >= 8)))
-go
-
-
 [
-    delete_database "indexdb"
+    delete_database "indexdb" /!\ ((string error) -> none)
     create_database "indexdb"
     use_database "indexdb"
     message "Before"
@@ -78,36 +64,12 @@ go
 ]
 go
 
-
 [
-    delete_database "peoplebook"
-    create_database "peoplebook"
-    use_database "peoplebook"
-    create_table ("People", (integer id >>= key >>= autoincrement, float price))
-    write_transaction
-    let integer i = 0
-    while (i < 100) |=> [
-        let float price = random (0, 10000)
-        insert ("People", ("price": price))
-        message ("Inserted row: " + i)
-        i = i + 1
-    ]
-    commit
-
-    message "Creating index on price"
-    create_index ("PeopleByPrice", "People", "price")
-    message "Done"
-    read_transaction
-    select "People"
-]
-go
-
-[
-    delete_database "peoplebook"
+    delete_database "peoplebook" /!\ ((string error) -> none)
     create_database "peoplebook"
     use_database "peoplebook"
     create_table ("People", (integer id >>= key >>= autoincrement, string name, float price))
-
+    write_transaction
     let integer i = 0
     while (i < 100000) |=> [
         let float price = random (0, 10000)
@@ -115,7 +77,7 @@ go
         message ("Inserted row: " + i)
         i = i + 1
     ]
-
+    commit
     message "Creating index on price"
     create_index ("PeopleByPrice", "People", "price")
 
@@ -124,56 +86,28 @@ go
 go
 
 
-use_database "peoplebook"
-"People" >>= select (() -> (name >>= match "leki") && (id > 900) && (price <= 700.0))
-go
+"People" >>= select (() -> (name >>= match "leki") && (id > 900) && (price <= 700.0)) >>= collect
 
-use_database "peoplebook"
-"People" >>= select (() -> (name >>= match "lani") && price >= 5977.0)
-go
+"People" >>= select (() -> (name >>= match "lani") && price >= 5977.0) >>= collect
 
+"People" >>= select (() -> (name >>= match "kaka")) >>= collect
 
-use_database "peoplebook"
-"People" >>= select (() -> (name >>= match "kaka"))
-go
-
-use_database "human_trafficking"
 "People" >>= select (() -> name != "Kima" && !(name >>= match "hino")) >>= collect
-go
 
-
-use_database "human_trafficking"
 "People" >>= select (() -> (id > 200) && (price >< (300.0, 1000.0)) && ((name >>= match "No") || id <= 950)) >>= collect
-go
 
-
-use_database "human_trafficking"
 "People" >>= select (() -> ((id > 90000 || id < 5000) && (price >< (300.0, 1000.0)) && (name >>= match "No"))) >>= collect
-go
 
-use_database "human_trafficking"
 "People" >>= select (() -> ((price >< (300.0, 1000.0)))) >>= collect
-go
 
-
-use_database "human_trafficking"
-read_transaction
 "People" >>= select (("id", "name", "price") -> (id < 100)) >>= collect
-go
 
-select ("People", () -> (name >>= match "Lawehala"))
+select ("People", () -> (name >>= match "Laweha")) >>= collect
 
-use_database "human_trafficking"
 select ("People", () -> ((id < 5000 || id > 95000) && price >< (6000.0, 8000.0))) >>= collect
-go
-
-let procedure c = ("a") -> (message "Hello " + a)
-c (1)
-c ("baby")
-go
 
 [
-    #delete_database "screws"
+    delete_database "screws" /!\ ((string error) -> none)
     create_database "screws"
     use_database "screws"
     create_table ("Manufacturers", (integer id >>= default 0 >>= key >>= autoincrement, string name >>= unique, string phone))
@@ -210,33 +144,25 @@ go
     insert ("Client", ("name": "Minecrosoft SRL", "budget": 4950.0))
     insert ("Client", ("name": "Suzuki Aerospace Engineering Corp.", "budget": 9000000.0))
     insert ("Client", ("name": "Dr. Sandu Ciorba", "budget": 679.4))
+    insert ("Client", ("name": "Christopher Golubiro", "budget": 100.0))    
     commit
 
 ]
 go
 
-use_database "screws"
 "Screws" >>= select (() -> price < 0.8) >>= join ("Stock", (() -> idScrew == Screws.id)) >>= join ("Manufacturers", (() -> id == Screws.manufacturer)) >>= collect
-go
 
-use_database "screws"
 "Screws" >>= select (() -> price < 0.8) >>= left_join ("Stock", (("stock") -> idScrew == Screws.id)) >>= join ("Manufacturers", (("name", "phone") -> id == Screws.manufacturer)) >>= sort (() -> (Screws.manufacturer >>= ascending, Screws.price >>= descending)) >>= collect
-go
 
-use_database "screws"
 "Screws" >>= select (() -> price < 0.8) >>= sort (() -> (Screws.id >>= ascending)) >>= collect
-go
 
-use_database "screws"
 "Screws" >>= select >>= join ("Manufacturers", ("name") -> id == Screws.manufacturer) >>= reduce (("Manufacturers.name") -> (Screws.price >>= maximum, Screws.id >>= count, Screws.price >>= average)) >>= join ("Client", (("name") -> budget > Screws.price.maximum)) >>= collect
-go
 
-use_database "screws"
 "Screws" >>= select >>= reduce (("Manufacturers.name") -> (Screws.price >>= sum, Screws.id >>= count, Screws.price >>= average)) >>= collect
 go
 
 [
-    delete_database "students"
+    delete_database "students" /!\ ((string error) -> none)
     create_database "students"
     use_database "students"
     create_table ("Schools", (integer id >>= key >>= autoincrement, string name))
@@ -270,61 +196,43 @@ go
 ]
 go
 
-use_database "students"
 select ("Students", ("name", "idSchool")) >>= collect
-go
 
-use_database "students"
 select "Students" >>= collect
-go
 
-use_database "students"
 select ("Students", ("id", "name")) >>= join ("Schools", (("name", "id") -> (id == Students.idSchool && id < 5000 && (name >>= match "uk")))) >>= join ("StudentsParents", ("idParent") -> (idStudent == Students.id)) >>= join ("Parents", ("name" -> id == StudentsParents.idParent)) >>= collect
-go
 
-use_database "students"
 select ("Students", ("id", "name")) >>= join ("Schools", (("name") -> (id == Students.idSchool))) >>= join ("StudentsParents", ("idParent") -> (idStudent == Students.id)) >>= join ("Parents", ("name" -> id == StudentsParents.idParent)) >>= collect
-go
 
-use_database "students"
 select ("Students", ("id", "name")) >>= join ("Schools", (("name") -> (id == Students.idSchool))) >>= reduce (("Schools.name") -> (Students.id >>= count)) >>= reduce (() -> (Students.id.count >>= average)) >>= collect
-go
 
-use_database "students"
 select ("Students", ("id", "name")) >>= join ("Schools", (("name") -> (id == Students.idSchool))) >>= reduce (("Schools.name") -> (Students.id >>= count)) >>= sort (() -> (Students.id.count >>= ascending)) >>= collect
-go
 
+"Parents" >>= select (() -> (name >>= match "Mahalo Nahalo")) >>= join ("StudentsParents", ("idParent") -> idParent == Parents.id)) >>= join ("Students", ("name") -> (id == StudentsParents.idStudent))) >>= collect
 
-use_database "students"
-"Parents" >>= select (() -> (name >>= match "Toti")) >>= join ("StudentsParents", ("idParent") -> idParent == Parents.id)) >>= join ("Students", ("name") -> (id == StudentsParents.idStudent))) >>= collect
-go
+"Parents" >>= select (() -> (name >>= match "Keka Ka Toti Ka")) >>= join ("StudentsParents", () -> idParent == Parents.id)) >>= join ("Students", ("name") -> (id == StudentsParents.idStudent && (name >>= match "kala")))) >>= collect
 
-use_database "students"
-"Parents" >>= select (() -> (name >>= match "He Ko Ki Ta Toti La")) >>= join ("StudentsParents", () -> idParent == Parents.id)) >>= join ("Students", ("name") -> (id == StudentsParents.idStudent && (name >>= match "inikawa")))) >>= collect
-go
-
-use_database "students"
 select "Students" >>= join ("Schools", (() -> (id == Students.idSchool && id < 5000 && (name >>= match "hiku")))) >>= join ("StudentsParents", () -> (idStudent == Students.id)) >>= join ("Parents", (() -> id == StudentsParents.idParent)) >>= collect
-go
 
-
-use_database "students"
 select ("Schools", ("id", "name") -> name == "Loku") >>= collect
-go
 
-use_database "students"
-"Students" >>= select (() -> idSchool > 80000)) >>= left_join ("Schools", () -> (id == Students.idSchool && (id >< (81000, 81010))))) >>= collect
+"Students" >>= select (() -> idSchool > 80000)) >>= left_join ("Schools", () -> (id == Students.idSchool && (id >< (81000, 81100))))) >>= collect
 
-use_database "students"
 "Students" >>= select (() -> idSchool > 80000)) >>= join ("Schools", ("name") -> (id == Students.idSchool && (id >< (81000, 82000))))) >>= reduce (("Schools.id", "Schools.name") -> (Students.id >>= count)) >>= sort (() -> (Students.id.count >>= ascending, Schools.name >>= descending)) >>= collect
 
 (select "ScrewsTest3" >>= collect) /!\ (create_table ("ScrewsTest3", (integer id >>= autoincrement >>= key, string name >>= default "hello")) >>> write_transaction >>> insert ("ScrewsTest3", ("name": "hi")) >>> commit >>> select "ScrewsTest3" >>= collect)
 
-use_database "students"
 select ("Students", ("id", "name")) >>= join ("Schools", (("name") -> (id == Students.idSchool))) >>= join ("StudentsParents", ("idParent") -> (idStudent == Students.id)) >>= join ("Parents", ("name" -> id == StudentsParents.idParent)) >>= sort (() -> (Parents.id >>= descending)) >>= collect
-go
-
 
 "Students" >>= select (() -> idSchool > 80000)) >>= join ("Schools", ("name") -> (id == Students.idSchool && (id >< (81000, 82000))))) >>= reduce (("Schools.id", "Schools.name") -> (Students.id >>= count)) >>= sort (() -> (Students.id.count >>= ascending, Schools.name >>= descending)) >>= filter (() -> (Students.id.count >< (2, 4))) >>= collect
 
 "Students" >>= select (() -> idSchool > 80000)) >>= join ("Schools", ("name") -> (id == Students.idSchool && (id >< (81000, 82000))))) >>= reduce (("Schools.id", "Schools.name") -> (Students.id >>= count)) >>= sort (() -> (Students.id.count >>= ascending, Schools.name >>= descending)) >>= filter (("Students.id.count") -> (Students.id.count >< (2, 4))) >>= collect
+
+
+if (1 == 2) [
+  message "Hello"
+] but (2 <= 1) [
+  message "Hi"
+] otherwise [
+  message "WHAT"
+]
