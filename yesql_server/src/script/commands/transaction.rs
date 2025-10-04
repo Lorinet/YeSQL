@@ -44,9 +44,8 @@ pub fn write_transaction(
     let mut context_lock = context.lock().expect("Mutex error");
     let dbname = context_lock.active_database.clone();
     if let Some(dbname) = dbname.as_deref() {
-        println!("A");
         let mut db_lock = engine::LOADED_DATABASES.lock().expect("Mutex error");
-        println!("B");
+
         if !db_lock.contains_key(dbname) {
             return Err(anyhow!(
                 "read_transaction: database {} does not exist",
@@ -55,12 +54,10 @@ pub fn write_transaction(
         }
         let active_tranx = &mut context_lock.active_transaction;
 
-        println!("C");
         active_tranx.replace(Arc::new(SendWrapper::new(
             db_lock.get(dbname).unwrap().write_transaction()?,
         )));
 
-        println!("D");
         Ok(Data::Integer(Some(0)))
     } else {
         Err(anyhow!("read: no active database"))

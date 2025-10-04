@@ -81,7 +81,6 @@ impl SortBuilder {
         if let Procedure::Code { signature, term } = proc {
             let mut sorts = Vec::new();
             Self::extract_sorts(&term, &mut sorts)?;
-            println!("SORTS: {:#?}", sorts);
             Ok(QueryPipeline::new_sort(self.next, sorts)?)
         } else {
             Err(anyhow!("Invalid procedure for reduction"))

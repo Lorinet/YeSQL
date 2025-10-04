@@ -206,7 +206,7 @@ impl Database {
                     .clone()
             }),
         );
-        println!("FILTER: {:#?}", filter);
+        //println!("FILTER: {:#?}", filter);
         let pipeline = match filter {
             Some(Data::Procedure(Some(filter))) => idiot.assemble_pipeline(*filter)?,
             Some(Data::List(Some(proj))) => {
@@ -232,7 +232,7 @@ impl Database {
             context,
             next,
         );
-        println!("FILTER: {:#?}", filter);
+        //println!("FILTER: {:#?}", filter);
         let pipeline = match filter {
             Data::Procedure(Some(filter)) => idiot.assemble_pipeline(*filter)?,
             Data::List(Some(proj)) => {

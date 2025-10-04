@@ -519,9 +519,7 @@ impl<'a> ConditionTree {
 
     pub fn rejumble(self) -> anyhow::Result<ConditionTree> {
         let negatives = self.pushdown_negatives();
-        println!("NEGATIVES: {:#?}", negatives);
         let eversion = negatives.eversion()?;
-        println!("EV: {:#?}", eversion);
         Ok(eversion)
     }
 }

@@ -129,7 +129,7 @@ pub fn sort(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Resul
 
 pub fn filter(context: Arc<Mutex<ProgramContext>>, args: &[Data]) -> anyhow::Result<Data> {
     println!("filter: {:?}", args);
-    if args.len() != 2 {
+    if args.len() < 2 {
         return Err(anyhow!("reduce: takes exactly 2 arguments"));
     }
     if let (

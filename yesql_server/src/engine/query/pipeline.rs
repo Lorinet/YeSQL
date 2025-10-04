@@ -158,7 +158,6 @@ impl QueryPipeline {
                 sort_direction.clone(),
             ));
         }
-        println!("SORTS INDICES: {:#?}", sorts);
         let mut pipeline = QueryPipeline {
             signature: None,
             active_fields: None,
@@ -943,7 +942,6 @@ impl QueryPipeline {
         let mut query_state = self.create_state(rows_tree, indexes_trees, parameters)?;
         self = self.optimize(&query_state)?;
         println!("OPTIMIZED: {:#?}", self);
-        println!("STARTING");
         let mut rows: Vec<Row> = Vec::with_capacity(100000);
         if let Some(signature) = self.signature.as_ref() {
             let signature = if let Some(active_fields) = &self.active_fields {
@@ -962,7 +960,6 @@ impl QueryPipeline {
             );
         };
         println!("FETCHING");
-        println!("pass");
         while let Some(mut row) = self.next(&mut query_state)? {
             if let Some(active_fields) = &self.active_fields {
                 let mut new_row = Vec::with_capacity(active_fields.len());

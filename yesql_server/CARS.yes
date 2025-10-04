@@ -196,12 +196,58 @@ go
 ]
 go
 
+[
+    delete_database "students1" /!\ ((string error) -> none)
+    create_database "students1"
+    use_database "students1"
+    create_table ("Schools", (integer id >>= key >>= autoincrement, string name))
+    create_table ("Parents", (integer id >>= key >>= autoincrement, string name))
+    create_table ("Students", (integer id >>= key >>= autoincrement, string name, integer idSchool >>= reference ("Schools", "id")))
+    create_table ("StudentsParents", (integer idStudent >>= reference ("Students", "id"), integer idParent >>= reference ("Parents", "id")))
+    message "Dreated"
+    
+    let procedure new_school_parent = (() -> [
+        insert ("Schools", ("name": random_name))
+        insert ("Parents", ("name": random_name))
+        message ("Inserted school + parent: " + i)
+    ])
+    
+    write_transaction
+
+    let integer n = 10000
+
+    let integer i = 0
+    while (i < n) |=> [
+        message "Inserting"    
+        new_school_parent
+                
+        i = i + 1
+    ]
+
+    i = 0
+    while (i < n) |=> [
+        let integer sch = random (0, n)
+        let integer par = random (0, n)
+        insert ("Students", ("name": random_name, "idSchool": sch))
+        insert ("StudentsParents", ("idStudent": i, "idParent": par))
+        message ("Inserted student + parent link: " + i)
+        i = i + 1
+    ]
+    commit
+
+    message "Done"
+]
+go
+
+
+
 select ("Students", ("name", "idSchool")) >>= collect
 
 select "Students" >>= collect
 
 select ("Students", ("id", "name")) >>= join ("Schools", (("name", "id") -> (id == Students.idSchool && id < 5000 && (name >>= match "uk")))) >>= join ("StudentsParents", ("idParent") -> (idStudent == Students.id)) >>= join ("Parents", ("name" -> id == StudentsParents.idParent)) >>= collect
 
+# ez a 100.000 x 100.000 x 100.000 x 100.000 join
 select ("Students", ("id", "name")) >>= join ("Schools", (("name") -> (id == Students.idSchool))) >>= join ("StudentsParents", ("idParent") -> (idStudent == Students.id)) >>= join ("Parents", ("name" -> id == StudentsParents.idParent)) >>= collect
 
 select ("Students", ("id", "name")) >>= join ("Schools", (("name") -> (id == Students.idSchool))) >>= reduce (("Schools.name") -> (Students.id >>= count)) >>= reduce (() -> (Students.id.count >>= average)) >>= collect
@@ -236,3 +282,6 @@ if (1 == 2) [
 ] otherwise [
   message "WHAT"
 ]
+
+let procedure abc = ((integer szam) -> szam * 2)
+message (abc 4)

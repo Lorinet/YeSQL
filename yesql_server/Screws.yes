@@ -1,0 +1,82 @@
+[
+
+delete_database "screws" /!\ ((string error) -> none)
+create_database "screws"
+use_database "screws"
+create_table ("Manufacturers", (integer id >>= default 0 >>= key >>= autoincrement, string name >>= unique, string phone))
+create_table ("Screws", (integer id >>= default 0 >>= key >>= autoincrement, string name >>= unique, integer manufacturer >>= reference ("Manufacturers", "id"), float price))
+create_table ("Stock", (integer idScrew >>= reference ("Screws", "id"), integer stock >>= default 0))
+create_table ("Client", (integer id >>= default 0 >>= key >>= autoincrement, string name, float budget))
+create_table ("Orders", (integer id >>= default 0 >>= key >>= autoincrement, integer idClient >>= reference ("Client", "id"), datetime date))
+create_table ("OrdersProducts", (integer idOrder >>= reference ("Orders", "id"), integer idScrew >>= reference ("Screws", "id"), integer amount >>= default 1))        
+
+write_transaction
+insert ("Manufacturers", ("name": "ScrewYou Industries SRL", "phone": "0712456789"))
+insert ("Manufacturers", ("name": "Leonardo Spaghetti Mechanics & Co.", "phone": "2124551342"))
+insert ("Manufacturers", ("name": "Dedeman", "phone": "012028930214"))
+
+insert ("Screws", ("name": "Simple screw", "manufacturer": 0, "price": 0.2))
+insert ("Screws", ("name": "Fancy screw", "manufacturer": 0, "price": 0.45))
+insert ("Screws", ("name": "Golden series airplane impeller structural shaft suspension rack reinforcement steel bar attachment screw", "manufacturer": 0, "price": 6.45))
+insert ("Screws", ("name": "Torxx screw, 24mm", "manufacturer": 1, "price": 0.3))
+insert ("Screws", ("name": "Expensive screw", "manufacturer": 1, "price": 2.3))
+insert ("Screws", ("name": "Car screw", "manufacturer": 1, "price": 0.82))
+insert ("Screws", ("name": "Bicycle wheel screw", "manufacturer": 1, "price": 0.57))
+insert ("Screws", ("name": "Cheap screw", "manufacturer": 2, "price": 0.05))
+insert ("Screws", ("name": "Wooden screw", "manufacturer": 2, "price": 0.09))
+
+#insert ("Stock", ("idScrew": 0, "stock": 23))
+insert ("Stock", ("idScrew": 1, "stock": 10))
+insert ("Stock", ("idScrew": 2, "stock": 7))
+insert ("Stock", ("idScrew": 3, "stock": 88))
+insert ("Stock", ("idScrew": 4, "stock": 2))
+insert ("Stock", ("idScrew": 5, "stock": 12))
+insert ("Stock", ("idScrew": 6, "stock": 12))
+#insert ("Stock", ("idScrew": 7, "stock": 501))
+insert ("Stock", ("idScrew": 8, "stock": 29))
+
+insert ("Client", ("name": "Pali bacsi", "budget": 5.0))
+insert ("Client", ("name": "Minecrosoft SRL", "budget": 4950.0))
+insert ("Client", ("name": "Suzuki Aerospace Engineering Corp.", "budget": 9000000.0))
+insert ("Client", ("name": "Dr. Sandu Ciorba", "budget": 679.4))
+insert ("Client", ("name": "Christopher Golubiro", "budget": 100.0))
+
+insert ("Orders", ("idClient": 0, "date": "2024-12-24"))
+insert ("Orders", ("idClient": 3, "date": "2023-10-15"))
+insert ("Orders", ("idClient": 2, "date": "2008-08-08"))
+insert ("Orders", ("idClient": 4, "date": "2025-01-30"))
+insert ("Orders", ("idClient": 4, "date": "2023-06-04"))
+insert ("Orders", ("idClient": 4, "date": "2025-06-06"))
+
+insert ("OrdersProducts", ("idOrder": 0, "idScrew": 0, "amount": 10))
+insert ("OrdersProducts", ("idOrder": 0, "idScrew": 8, "amount": 3))
+insert ("OrdersProducts", ("idOrder": 1, "idScrew": 3, "amount": 203))
+insert ("OrdersProducts", ("idOrder": 1, "idScrew": 4, "amount": 90))
+insert ("OrdersProducts", ("idOrder": 2, "idScrew": 2, "amount": 10))
+insert ("OrdersProducts", ("idOrder": 3, "idScrew": 6, "amount": 4))
+insert ("OrdersProducts", ("idOrder": 3, "idScrew": 7, "amount": 20))
+insert ("OrdersProducts", ("idOrder": 4, "idScrew": 1, "amount": 15))
+insert ("OrdersProducts", ("idOrder": 5, "idScrew": 1, "amount": 10))
+insert ("OrdersProducts", ("idOrder": 5, "idScrew": 3, "amount": 7))
+insert ("OrdersProducts", ("idOrder": 5, "idScrew": 4, "amount": 1))
+    
+commit
+
+]
+
+"Screws" >>= select (() -> price < 0.8) >>= join ("Stock", (() -> idScrew == Screws.id)) >>= join ("Manufacturers", (() -> id == Screws.manufacturer)) >>= collect
+
+"Screws" >>= select (() -> price < 0.8) >>= left_join ("Stock", (("stock") -> idScrew == Screws.id)) >>= join ("Manufacturers", (("name", "phone") -> id == Screws.manufacturer)) >>= sort (() -> (Screws.manufacturer >>= ascending, Screws.price >>= descending)) >>= collect
+
+"Screws" >>= select (() -> price < 0.8) >>= sort (() -> (Screws.id >>= ascending)) >>= collect
+
+"Screws" >>= select >>= join ("Manufacturers", ("name") -> id == Screws.manufacturer) >>= reduce (("Manufacturers.name") -> (Screws.price >>= maximum, Screws.id >>= count, Screws.price >>= average)) >>= join ("Client", (("name") -> budget > Screws.price.maximum)) >>= collect
+
+"Screws" >>= select >>= reduce (("Manufacturers.name") -> (Screws.price >>= sum, Screws.id >>= count, Screws.price >>= average)) >>= collect
+
+"Orders" >>= select (() -> id == 5) >>= join ("Client", ("name") -> (id == Orders.idClient)) >>= join ("OrdersProducts", ("amount") -> (idOrder == Orders.id)) >>= join ("Screws", ("name", "price") -> (id == OrdersProducts.idScrew)) >>= collect
+
+"Orders" >>= select >>= join ("Client", () -> (id == Orders.idClient)) >>= reduce (("Client.name") -> (Orders.id >>= count)) >>= sort (() -> (Orders.id.count >>= descending)) >>= collect
+
+"Orders" >>= select (() -> (date >= "2025-01-01")) >>= join ("Client", () -> (id == Orders.idClient)) >>= join ("OrdersProducts", () -> (idOrder == Orders.id)) >>= join ("Screws", () -> (id == OrdersProducts.idScrew)) >>= filter (("Orders.date", "Client.name", "Screws.name", "OrdersProducts.amount"), none) >>= collect
+

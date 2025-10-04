@@ -107,12 +107,14 @@ impl ProgramContext {
         args: Option<BTreeMap<String, Variable>>,
         script: Term,
     ) -> Arc<Mutex<ProgramContext>> {
+        let ctx_db = context.as_ref().map(|ctx| ctx.lock().unwrap().active_database.clone()).flatten();
+        let ctx_tranx = context.as_ref().map(|ctx| ctx.lock().unwrap().active_transaction.clone()).flatten();
         Arc::new(Mutex::new(ProgramContext {
             parent_context: context,
             command: ProgramType::Script(script),
             variables: args.unwrap_or_default(),
-            active_database: None,
-            active_transaction: None,
+            active_database: ctx_db,
+            active_transaction: ctx_tranx,
         }))
     }
 
